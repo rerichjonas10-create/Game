@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.94 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.95 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -2637,6 +2637,153 @@ function p203Draw(g, px, r) {
   if (!P203.on || mapId !== 'city') return; const [x, z] = p203W(0, -12), [a, b] = px(x, z);
   g.fillStyle = '#2a1030'; g.strokeStyle = '#ff3fb4'; g.lineWidth = Math.max(1, r * 0.16); g.beginPath(); g.arc(a, b, r * 0.72, 0, 7); g.fill(); g.stroke();
   g.fillStyle = '#ff9ee0'; g.font = 'bold ' + Math.round(r * 0.95) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('♫', a, b + r * 0.04);
+}
+// ---------------------------------------------------------------------------
+// p204 AAA-Look Teil 1 (Jonas' grosser Grafik-Auftrag vom 08.12. mit Referenzbildern):
+//  - Spiegelungen leben: Die Umgebungsbilder fuer Autolack, Glas, Fassaden und nassen Asphalt werden nach Tageszeit
+//    und Wetter neu gemalt (Himmel, Sonnenstand, Abendrot, Nacht mit beleuchteten Fenstern und Laternen).
+//    Nur 6 kleine Bilder, nur wenn sich das Licht sichtbar aendert -> auch auf dem Handy guenstig.
+//  - Lichtstreifen auf nasser Fahrbahn: Laternen, Scheinwerfer und Ruecklichter spiegeln sich als lange,
+//    weiche Streifen zur Kamera hin (eine Zeichnung fuer alle, ein paar hundert Ecken).
+//  - Wetter: zusaetzlich bewoelkt und Nebel (gleicher Wetterplan fuer alle Spieler, Schalter "Wetter").
+//  - Autolack: Klarlack satter (Metallic/Perle/Hochglanz glaenzen staerker, Matt bleibt matt).
+// Debug: __apexDebug.P204 (off, wx = 'sun'|'cloud'|'fog'|'rain' erzwingen, env = false aus).
+// ---------------------------------------------------------------------------
+const P204 = { off: false, env: true, wx: null, cl: 0, fg: 0, envKey: '', envNext: 0, envs: null, mesh: null, n: 0, scan: 0, lamps: [], aP: null, aC: null };
+function p204Weather() {   // 'sun' | 'cloud' | 'fog' | 'rain' (Regen kommt wie bisher aus p195)
+  if (P204.wx) return P204.wx;
+  if (P195.force === 1) return 'rain'; if (P195.force === 0) return 'sun';
+  const wx = SET.wx || 'mix'; if (wx === 'sun') return 'sun'; if (wx === 'rain') return 'rain';
+  const slot = Math.floor(Date.now() / 420000), h = Math.abs(Math.sin(slot * 12.9898 + 4.1) * 43758.5453) % 1;
+  if (h < 0.25) return 'rain'; if (h < 0.45) return 'cloud'; if (h < 0.53) return 'fog'; return 'sun';
+}
+function p204Dn() {   // aus updateDayNight (alle 250 ms, nach p195Dn)
+  if (P204.off || P190.off) return;
+  const w = p204Weather(), dt = 0.25;
+  P204.cl += ((w === 'cloud' ? 1 : w === 'fog' ? 0.6 : 0) - P204.cl) * Math.min(1, dt / 15);
+  P204.fg += ((w === 'fog' ? 1 : 0) - P204.fg) * Math.min(1, dt / 20);
+  const c = P204.cl * (1 - P195.r);   // Regen macht p195 schon grau
+  if (c > 0.002) {
+    sun.intensity *= 1 - 0.55 * c; HEMI.intensity *= 1 + 0.25 * c; HEMI.color.lerp(_dnC.set('#c2c8ce'), 0.45 * c);
+    const grey = _dnC2.set('#9aa2a8').multiplyScalar(0.2 + 0.8 * DN.light); scene.fog.color.lerp(grey, 0.6 * c);
+    if (P190.sky) { const u = P190.sky.material.uniforms, g2 = new THREE.Color('#8a949c').multiplyScalar(0.15 + 0.85 * DN.light);
+      for (const k of ['uZen', 'uMid', 'uLow', 'uHor']) u[k].value.lerp(g2, 0.6 * c);
+      u.uCloud.value = Math.max(u.uCloud.value, 0.46 + 0.42 * c); u.uSunCol.value.lerp(g2, 0.5 * c); }
+  }
+  if (P204.fg > 0.002) { const g = _dnC2.set('#b4bcc2').multiplyScalar(0.12 + 0.88 * DN.light); scene.fog.color.lerp(g, 0.8 * P204.fg); }
+}
+function p204Render() {   // Nebel: Sichtweite runter, dann wie bisher
+  const f = scene.fog, on = !P204.off && f && mapId === 'city' && DN.init && P204.fg > 0.01;
+  let n0 = 0, f0 = 0;
+  if (on) { n0 = f.near; f0 = f.far; f.near = n0 * (1 - 0.9 * P204.fg); f.far = f0 * (1 - 0.72 * P204.fg); }
+  try { p200Render(); } finally { if (on) { f.near = n0; f.far = f0; } }
+}
+// ---- Umgebungsbilder nach Tageszeit/Wetter neu malen ----
+const _p204c = new THREE.Color();
+function p204Col(c, k) { return _p204c.copy(c).multiplyScalar(k == null ? 1 : k).getStyle(); }
+function p204EnvList() {
+  const S = new Set(); if (typeof carEnv !== 'undefined' && carEnv) S.add(carEnv); if (P196.env) S.add(P196.env);
+  if (city && city.group) city.group.traverse(o => { if (!o.isMesh) return; const M = Array.isArray(o.material) ? o.material : [o.material]; for (const m of M) if (m && m.envMap && m.envMap.isCubeTexture && Array.isArray(m.envMap.image) && m.envMap.image[0] && m.envMap.image[0].getContext) S.add(m.envMap); });
+  return [...S];
+}
+function p204PaintEnv(tex, seed) {
+  const F = tex.image, S = F[0].width, u = P190.sky ? P190.sky.material.uniforms : null; if (!u) return;
+  const r = rng(seed), night = DN.night, light = DN.light, wet = P195.wet || 0, cl = Math.max(P204.cl, P195.r);
+  const zen = u.uZen.value, mid = u.uMid.value, hor = u.uHor.value, sc = u.uSunCol.value;
+  const sd = SUN_DIR, el = Math.asin(Math.max(-1, Math.min(1, sd.y))), hl = Math.hypot(sd.x, sd.z) || 1;
+  const FACE = [[1, 0, 0, -1], [-1, 0, 0, 1], null, null, [0, 1, 1, 0], [0, -1, -1, 0]];   // [nx, nz, rx, rz] (Blickrichtung, rechts)
+  for (let f = 0; f < 6; f++) {
+    const g = F[f].getContext('2d');
+    if (f === 2) { g.fillStyle = p204Col(zen); g.fillRect(0, 0, S, S);
+      for (let k = 0; k < 9; k++) { g.fillStyle = 'rgba(255,255,255,' + ((0.08 + r() * 0.15) * (1 - night) * (1 + cl)) + ')'; g.beginPath(); g.ellipse(r() * S, r() * S, 10 + r() * 22, 5 + r() * 10, r() * 3, 0, 7); g.fill(); }
+      continue; }
+    if (f === 3) { g.fillStyle = p204Col(hor, 0.12 + 0.1 * wet); g.fillRect(0, 0, S, S); continue; }
+    const gr = g.createLinearGradient(0, 0, 0, S);
+    gr.addColorStop(0, p204Col(zen)); gr.addColorStop(0.3, p204Col(mid)); gr.addColorStop(0.49, p204Col(hor)); gr.addColorStop(0.5, p204Col(hor, 1.05));
+    gr.addColorStop(0.505, p204Col(hor, 0.22 + 0.25 * wet)); gr.addColorStop(0.62, p204Col(hor, 0.14 + 0.18 * wet)); gr.addColorStop(1, p204Col(hor, 0.08));
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(255,255,255,' + ((0.12 + r() * 0.18) * (1 - 0.8 * night)) + ')'; g.beginPath(); g.ellipse(r() * S, S * (0.12 + r() * 0.22), 14 + r() * 24, 4 + r() * 6, 0, 0, 7); g.fill(); }
+    // Sonne bzw. Abendrot in Richtung der Sonne
+    const FC = FACE[f], dn = (sd.x * FC[0] + sd.z * FC[1]) / hl;
+    if (dn > 0.05 && light > 0.02) { const dr = (sd.x * FC[2] + sd.z * FC[3]) / hl, sx = S * (0.5 + 0.5 * dr / dn), sy = S * (0.5 - 0.5 * Math.tan(Math.min(1.2, el)));
+      const k = light * (1 - 0.85 * cl), rad = S * (0.25 + 0.35 * DN.dusk);
+      const sg = g.createRadialGradient(sx, sy, 0, sx, sy, rad); sg.addColorStop(0, 'rgba(255,252,240,' + k + ')'); sg.addColorStop(0.15, p204Col(sc).replace('rgb(', 'rgba(').replace(')', ',' + (0.9 * k) + ')')); sg.addColorStop(1, 'rgba(255,200,150,0)');
+      g.fillStyle = sg; g.fillRect(0, 0, S, S); }
+    // Haeuser-Silhouetten, nachts mit Fensterlicht
+    for (let x = -4; x < S; ) { const w = 5 + r() * 16, h = 6 + r() * 30, v = (60 + r() * 60) * (0.25 + 0.75 * light) | 0;
+      g.fillStyle = 'rgb(' + v + ',' + (v + 6) + ',' + (v + 14) + ')'; g.fillRect(x, S * 0.5 - h, w, h);
+      g.fillStyle = night > 0.4 ? 'rgba(255,214,150,' + (0.55 * night) + ')' : 'rgba(255,255,255,' + (0.2 * light) + ')';
+      for (let yy = S * 0.5 - h + 3; yy < S * 0.5 - 3; yy += 5) for (let xx = x + 1; xx < x + w - 2; xx += 3) if (night < 0.4 || r() < 0.45) g.fillRect(xx, yy, 2, 1.5);
+      x += w + r() * 5; }
+    if (night > 0.35) for (let k = 0; k < 7; k++) { const x = r() * S, gl = g.createRadialGradient(x, S * 0.53, 0, x, S * 0.53, 5 + 6 * wet); gl.addColorStop(0, 'rgba(255,200,130,' + (0.8 * night) + ')'); gl.addColorStop(1, 'rgba(255,200,130,0)'); g.fillStyle = gl; g.fillRect(x - 12, S * 0.45, 24, 20); }
+  }
+  tex.needsUpdate = true;
+}
+function p204Env(now) {
+  if (!P204.env || P204.off || !DN.init || !P190.sky) return;
+  if (now < P204.envNext) return; P204.envNext = now + 1500;
+  const key = [Math.round(DN.light * 20), Math.round(DN.dusk * 20), Math.round(DN.night * 20), Math.round(P204.cl * 10), Math.round(P195.r * 10), Math.round((P195.wet || 0) * 5), Math.round(Math.atan2(SUN_DIR.x, SUN_DIR.z) * 8)].join(',');
+  if (key === P204.envKey) return;
+  if (!P204.envs || now > P204.envScan) { P204.envs = p204EnvList(); P204.envScan = now + 20000; }
+  P204.envKey = key; P204.envs.forEach((t, i) => { try { p204PaintEnv(t, 77 + i * 13); } catch (e) {} });
+}
+// ---- Lichtstreifen auf nasser Fahrbahn ----
+function p204Mesh() {
+  const N = 160, g = new THREE.InstancedBufferGeometry(), pos = new Float32Array([-0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 1, -0.5, 0, 1]);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex([0, 2, 1, 0, 3, 2]);
+  P204.aP = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); P204.aC = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4);
+  P204.aP.setUsage(THREE.DynamicDrawUsage); P204.aC.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aP', P204.aP); g.setAttribute('aC', P204.aC); g.instanceCount = 0;
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
+    uniforms: { uCam: { value: new THREE.Vector3() }, uA: { value: 0 } },
+    vertexShader: `attribute vec4 aP; attribute vec4 aC; uniform vec3 uCam; varying vec2 vU; varying vec4 vC;
+void main(){ vec2 d = uCam.xz - aP.xz; float dist = max(0.5, length(d)); d /= dist; vec2 s = vec2(-d.y, d.x);
+  float len = clamp(dist * 0.95, 5.0, 48.0) * aP.w, w = 0.7 + 0.016 * dist;
+  vec3 p = vec3(aP.x, aP.y, aP.z); p.xz += d * (position.z * len) + s * (position.x * w);
+  vU = vec2(position.x * 2.0, position.z); vC = aC; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: `uniform float uA; varying vec2 vU; varying vec4 vC;
+void main(){ float a = exp(-vU.x * vU.x * 4.0) * smoothstep(0.0, 0.04, vU.y) * pow(1.0 - vU.y, 1.2) * 1.6;
+  float flick = 0.85 + 0.15 * sin(vU.y * 40.0 + vU.x * 3.0);
+  gl_FragColor = vec4(vC.rgb * vC.a * a * flick * uA, 1.0); }` });
+  const M = new THREE.Mesh(g, m); M.frustumCulled = false; M.renderOrder = 3; P204.mesh = M; scene.add(M);
+}
+function p204Lamps() {   // Laternenkoepfe aus den Instanzen (einmal)
+  const L = city && city.props && city.props.lamp; if (!L) return [];
+  const ims = (Array.isArray(L) ? L : [L]).filter(o => o && o.isInstancedMesh && o.count > 0); if (!ims.length) return [];
+  let best = ims[0], by = -1e9; const m = new THREE.Matrix4(), p = new THREE.Vector3();
+  for (const im of ims) { im.getMatrixAt(0, m); p.setFromMatrixPosition(m); if (!im.geometry.boundingBox) im.geometry.computeBoundingBox(); const y = p.y + im.geometry.boundingBox.max.y; if (y > by) { by = y; best = im; } }
+  const out = []; if (!best.geometry.boundingBox) best.geometry.computeBoundingBox(); const bc = best.geometry.boundingBox.getCenter(new THREE.Vector3());
+  for (let i = 0; i < best.count; i++) { best.getMatrixAt(i, m); if (m.elements[0] === 0 && m.elements[5] === 0) continue; p.copy(bc).applyMatrix4(m); if (p.y < 2) continue; out.push([p.x, p.z]); }
+  return out;
+}
+function p204Tick(dt) {
+  const now = performance.now();
+  try { p204Env(now); } catch (e) { console.error(e); }
+  if (P204.off || mapId !== 'city' || !city || !DN.init) { if (P204.mesh) P204.mesh.visible = false; return; }
+  if (!P204.mesh) { p204Mesh(); P204.lamps = p204Lamps(); }
+  const wet = P195.wet || 0, night = DN.night, M = P204.mesh;
+  const amt = Math.max(wet * (0.35 + 0.65 * night), 0.12 * night * (1 - wet)) * (p195Indoor() ? 0 : 1);
+  M.visible = amt > 0.02; if (!M.visible) return;
+  M.material.uniforms.uA.value = amt; M.material.uniforms.uCam.value.copy(camera.position);
+  if (now < P204.scan) return; P204.scan = now + 120;
+  const cx = camera.position.x, cz = camera.position.z, P = P204.aP.array, C = P204.aC.array, MAX = p195Hi() ? 160 : 90; let n = 0;
+  const put = (x, z, y, len, r, g, b, k) => { if (n >= MAX) return; P.set([x, y, z, len], n * 4); C.set([r, g, b, k], n * 4); n++; };
+  if (night > 0.35) { const L = [];   // naechste Laternen
+    for (const l of P204.lamps) { const d = (l[0] - cx) ** 2 + (l[1] - cz) ** 2; if (d < 140 * 140) L.push([d, l]); }
+    L.sort((a, b) => a[0] - b[0]); for (let i = 0; i < Math.min(L.length, MAX * 0.45); i++) put(L[i][1][0], L[i][1][1], 0.05, 1.0, 1.0, 0.72, 0.42, 0.9 * smooth(0.35, 0.7, night)); }
+  const heads = night > 0.35, carL = (x, z, yaw, brake, k) => { const s = Math.sin(yaw), c = Math.cos(yaw), rx = c, rz = -s;
+    for (const sd of [-0.62, 0.62]) {
+      put(x - s * 2.15 + rx * sd, z - c * 2.15 + rz * sd, 0.045, 0.55, 1.0, 0.08, 0.04, (brake ? 1.0 : 0.45) * k);   // Ruecklicht
+      if (heads) put(x + s * 2.2 + rx * sd, z + c * 2.2 + rz * sd, 0.045, 0.8, 1.0, 0.92, 0.78, 0.9 * k); } };
+  const T = city.traffic;
+  if (T && T.cars) { const cs = []; for (const c of T.cars) { if (c.wreck) continue; const d = (c.x - cx) ** 2 + (c.z - cz) ** 2; if (d < 110 * 110) cs.push([d, c]); }
+    cs.sort((a, b) => a[0] - b[0]); for (let i = 0; i < Math.min(cs.length, 14); i++) { const c = cs[i][1]; carL(c.x, c.z, c.yaw, c.braking || c.v < 0.2, wet); } }
+  if (typeof car !== 'undefined' && car.visible && car.parent === scene && !onFoot) carL(car.position.x, car.position.z, car.rotation.y, (typeof input !== 'undefined' && input.brake) || false, wet);
+  P204.n = n; M.geometry.instanceCount = n; P204.aP.needsUpdate = true; P204.aC.needsUpdate = true;
+}
+// ---- Autolack: Klarlack satter (nach carPaintMat) ----
+function p204Paint(p) {
+  if (!p || !p.isMeshPhysicalMaterial || p.userData.p204) return p; p.userData.p204 = 1;
+  p.clearcoat = 1; p.clearcoatRoughness = 0.02; p.envMapIntensity = Math.max(p.envMapIntensity || 1, 1.35); p.reflectivity = 0.6; return p;
 }
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
@@ -14147,7 +14294,7 @@ function carPaintMat(m) {   // echter Autolack: Basislack + Klarlack-Schicht (ei
   if (typeof isTab === 'function' && isTab()) { m.roughness = Math.min(m.roughness, 0.3); m.envMapIntensity = Math.max(m.envMapIntensity, 1.1); return m; }
   const p = m.isMeshPhysicalMaterial ? m : new THREE.MeshPhysicalMaterial();
   if (p !== m) { THREE.MeshStandardMaterial.prototype.copy.call(p, m); p.type = 'MeshPhysicalMaterial'; p.defines = { STANDARD: '', PHYSICAL: '' }; p.name = m.name; }
-  p.clearcoat = 1; p.clearcoatRoughness = 0.035; p.reflectivity = 0.5; p.envMapIntensity = Math.max(p.envMapIntensity || 1, 1); p.needsUpdate = true; return p;
+  p.clearcoat = 1; p.clearcoatRoughness = 0.035; p.reflectivity = 0.5; p.envMapIntensity = Math.max(p.envMapIntensity || 1, 1); p.needsUpdate = true; return p204Paint(p);
 }
 function buildCar(gltf, id) {
   const root = gltf.scene;
@@ -14203,7 +14350,7 @@ function buildCar(gltf, id) {
 // Muster per Shader in Fahrzeug-Koordinaten (Attribut aCP), keine Texturen noetig
 // ---------------------------------------------------------------------------
 const PAINT_COLS = ['#eeeeea', '#e2ddd0', '#0a0b0d', '#a3a8ad', '#8b9095', '#4b5056', '#2a2d31', '#9c1219', '#5e0d14', '#c9520f', '#d9ad12', '#173a2a', '#55683a', '#112a55', '#2c64a8', '#a88a5c'];   // echte Lacktoene: Weiss, Perlweiss, Schwarz, Silber, Zementgrau, Grau, Anthrazit, Rot, Weinrot, Orange, Gelb, Dunkelgruen, Oliv, Dunkelblau, Blau, Champagner
-const PAINT_FIN = { normal: ['Uni', 0.3, 0.0, 1.0, 0, 0], metal: ['Metallic', 0.34, 0.6, 1.15, 1, 400], pearl: ['Perleffekt', 0.26, 0.35, 1.2, 2, 900], matte: ['Matt', 0.7, 0.15, 0.45, 3, 500] };
+const PAINT_FIN = { normal: ['Uni', 0.3, 0.0, 1.25, 0, 0], metal: ['Metallic', 0.34, 0.6, 1.4, 1, 400], pearl: ['Perleffekt', 0.26, 0.35, 1.45, 2, 900], matte: ['Matt', 0.7, 0.15, 0.45, 3, 500] };
 const PAINT_PAT = { none: ['Ohne', 0, 0], stripes: ['Streifen', 1, 500], flames: ['Flammen', 2, 700], camo: ['Camo', 3, 600], checker: ['Karo', 4, 600] };
 function paintOf(id) { const v = SAVE.data.vehicles.find(x => x.model === id); return v && v.paint ? v.paint : null; }
 function paintShader(sh, pu) {
@@ -14251,7 +14398,7 @@ function setPaint(id, P, col) {   // P = gespeicherte Lackierung (oder null = We
   const F = P ? PAINT_FIN[P.f] || PAINT_FIN.normal : null, pat = P ? PAINT_PAT[P.p] || PAINT_PAT.none : PAINT_PAT.none;
   for (const m of v.paintMats) { m.color.copy(c0); const pu = m.userData.pu, b = m.userData.base || [m.roughness, m.metalness, m.envMapIntensity];
     if (F) { m.roughness = F[1] * (P.cc ? 0.8 : 1); m.metalness = F[2]; m.envMapIntensity = F[3] + (P.cc ? 0.25 : 0); } else { m.roughness = b[0]; m.metalness = b[1]; m.envMapIntensity = b[2]; }
-    if (m.isMeshPhysicalMaterial) { m.clearcoat = F && P.f === 'matte' ? 0 : 1; m.clearcoatRoughness = P && P.cc ? 0.015 : 0.035; }
+    if (m.isMeshPhysicalMaterial) { m.clearcoat = F && P.f === 'matte' ? 0 : 1; m.clearcoatRoughness = P && P.cc ? 0.015 : 0.022; }
     if (pu) { pu.uPat.value = pat[1]; pu.uFin.value = F ? F[4] : 0; pu.uC2.value.copy(srgb(P ? P.c2 || '#eeeeea' : '#f2f2ef')); } }
   if (id === curCar) { paint.color.copy(c0); curCol = c0.clone(); }
 }
@@ -17386,6 +17533,7 @@ function updateDayNight(dt) {
   DN.head.intensity = lampsOn ? 3.2 : 0;
   p190Night();   // p190
   p195Dn();   // p195
+  p204Dn();   // p204 bewoelkt/Nebel
   const ck = document.getElementById('clock'); if (ck) { const h = dnHour(); ck.textContent = String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0') + (night > 0.5 ? ' ☾' : ' ☀'); }
 }
 
@@ -19421,7 +19569,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -19582,7 +19730,8 @@ function frameBody(now) {
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
   try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
   try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
-  p200Render();   // p200 Luftdunst (ruft p195Render -> p190Render)
+  try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
+  p204Render();   // p204 Nebel (ruft p200Render -> p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
 }
