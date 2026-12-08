@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.96 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.97 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -2927,6 +2927,62 @@ function p205Tick(dt) {
   P205.uK.value = on ? Math.min(1, (P195.wet || 0) * 1.1) : 0;
   if (on) try { p205Refl(); } catch (e) { console.error(e); P205.uK.value = 0; }
 }
+// ---------------------------------------------------------------------------
+// p207 Autos realistischer: echte Umgebungsspiegelung.
+//  Eine Wuerfel-Kamera am Spieler (im Auto: Wagenmitte) fotografiert reihum je Bild eine von 6 Seiten (128 px)
+//  der echten Umgebung: Haeuser, Strasse, andere Autos, Himmel, Laternen. Lack, Scheiben, Felgen und Chrom aller
+//  Autos spiegeln dann wirklich, was um sie herum ist (statt eines gemalten Bildes). Effekte "niedrig" = wie bisher.
+//  Dazu: Scheiben etwas getoent mit klarer Spiegelung, Felgen/Chrom schaerfer, Rueckleuchten leuchten satter.
+// Debug: __apexDebug.P207 (off, size, every = Bilder zwischen zwei Seiten).
+// ---------------------------------------------------------------------------
+const P207 = { off: false, size: 256, every: 1, rt: null, cams: null, face: 0, k: 0, scan: 0, mats: new Map(), pos: new THREE.Vector3() };
+function p207Init() {
+  const rt = new THREE.WebGLCubeRenderTarget(P207.size, { format: THREE.RGBAFormat, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, encoding: THREE.sRGBEncoding });
+  P207.rt = rt; rt.texture.encoding = THREE.sRGBEncoding;
+  const cc = new THREE.CubeCamera(0.5, 320, rt); P207.cc = cc; P207.cams = cc.children; scene.add(cc);
+}
+function p207On() { return !P207.off && p195Hi() && mapId === 'city' && city && DN.init; }
+function p207Swap(on) {   // Materialien mit gemalter Autospiegelung (carEnv) <-> echte Spiegelung
+  const tex = P207.rt && P207.rt.texture;
+  scene.traverse(o => { if (!o.isMesh) return; const M = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of M) { if (!m || !m.isMeshStandardMaterial) continue;
+      if (on && m.envMap && m.envMap === carEnv) { P207.mats.set(m, m.envMap); m.envMap = tex; m.needsUpdate = true; p207Tune(m); }
+      else if (on && m.envMap === tex) p207Boost(m);
+      else if (!on && P207.mats.has(m)) { m.envMap = P207.mats.get(m); m.needsUpdate = true; P207.mats.delete(m); } } });
+}
+function p207Tune(m) {   // einmal je Material: Glas/Felgen/Leuchten nach Namen nachschaerfen
+  if (m.userData.p207) return; m.userData.p207 = 1; const n = (m.name || '').toLowerCase();
+  if (/glas|glass|scheib|window/.test(n)) { m.roughness = Math.min(m.roughness, 0.03); m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.6); if (m.transparent) m.opacity = Math.max(m.opacity, 0.55); }
+  else if (/rim|felg|wheel_steel|chrome|chrom/.test(n)) { m.roughness = Math.min(m.roughness, 0.16); m.metalness = Math.max(m.metalness, 0.95); m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.4); }
+  else if (/ruecklicht|tail|brake|rueck/.test(n)) { m.roughness = Math.min(m.roughness, 0.15); if (m.emissive) { m.emissive.setRGB(0.6, 0.02, 0.01); m.emissiveIntensity = Math.max(m.emissiveIntensity || 0, 0.6); } }
+  else if (m.isMeshPhysicalMaterial && m.clearcoat > 0.5) { m.userData.p207paint = 1; }
+  p207Boost(m);
+}
+function p207Boost(m) {   // Lack: kraeftige, klare Spiegelung im Klarlack (bei jedem Abgleich, falls andere Teile zuruecksetzen)
+  if (!m.userData.p207paint) return;
+  m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.9); m.clearcoat = 1; m.clearcoatRoughness = Math.min(m.clearcoatRoughness, 0.02);
+  if (m.reflectivity !== undefined) m.reflectivity = Math.max(m.reflectivity, 0.75);
+}
+function p207Tick() {
+  const on = p207On();
+  if (!on) { if (P207.active) { P207.active = false; p207Swap(false); } return; }
+  if (!P207.rt) p207Init();
+  const now = performance.now();
+  if (!P207.active || now > P207.scan) { P207.active = true; P207.scan = now + 2000; p207Swap(true); }
+  if (++P207.k < P207.every) return; P207.k = 0;
+  // Ort: eigenes Auto (Mitte, etwas ueber dem Boden) bzw. Figur
+  if (typeof onFoot !== 'undefined' && onFoot && typeof walker !== 'undefined' && walker) P207.pos.set(walker.position.x, walker.position.y + 1.0, walker.position.z);
+  else P207.pos.set(car.position.x, car.position.y + 0.75, car.position.z);
+  P207.cc.position.copy(P207.pos); P207.cc.updateMatrixWorld();
+  const f = P207.face, cam = P207.cams[f], rt = P207.rt;
+  const hide = [car, P195.mesh, P204.mesh, P198.ao]; const vis = hide.map(o => o && o.visible); hide.forEach(o => { if (o) o.visible = false; });
+  const prev = renderer.getRenderTarget(), au = renderer.shadowMap.autoUpdate, xr = renderer.xr.enabled; renderer.shadowMap.autoUpdate = false; renderer.xr.enabled = false;
+  rt.texture.generateMipmaps = f === 5;   // Mipmaps nach der letzten Seite (fuer matte Flaechen)
+  try { renderer.setRenderTarget(rt, f); renderer.clear(); renderer.render(scene, cam); }
+  finally { renderer.setRenderTarget(prev); renderer.shadowMap.autoUpdate = au; renderer.xr.enabled = xr; hide.forEach((o, i) => { if (o) o.visible = vis[i]; }); }
+  P207.face = (f + 1) % 6;
+}
+function p207All() { for (let i = 0; i < 6; i++) { P207.k = P207.every; p207Tick(); } }   // fuer Tests: alle 6 Seiten sofort
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
   if (!P190.init) p190Init();
@@ -19712,7 +19768,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -19875,6 +19931,7 @@ function frameBody(now) {
   try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
   try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
   try { p205Tick(dtReal); } catch (e) { console.error(e); }   // p205 Spiegelbild + Details
+  try { p207Tick(); } catch (e) { console.error(e); }   // p207 echte Spiegelung im Autolack
   p204Render();   // p204 Nebel (ruft p200Render -> p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);

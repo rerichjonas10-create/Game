@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.96",
- "built": "2026-12-08T15:32:31Z",
+ "version": "1.0.97",
+ "built": "2026-12-08T16:59:02Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16423415,
-   "sha256": "d54e6bccf18f8ea173686e2c6f59e8c2dc08e0875f162745a9614c2b6d2f99b0"
+   "size": 16428439,
+   "sha256": "e38dc86e1ef2a172edcfa6ac79aa8def34f8034ba484ad392b3f1e620be8d9ad"
   },
   "apex-server.js": {
    "size": 17474,
