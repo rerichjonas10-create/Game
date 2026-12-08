@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.93",
- "built": "2026-12-08T12:52:07Z",
+ "version": "1.0.101",
+ "built": "2026-12-08T20:44:25Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16354900,
-   "sha256": "b411cf569efd53b9bd1089702d50c3086a9af925d5243c58d234a51906231841"
+   "size": 16466303,
+   "sha256": "e95f3c231e4059aca7c85d97f5cee488dc5a16b33696707832f8f57017e42094"
   },
   "apex-server.js": {
    "size": 17474,
@@ -52,68 +52,68 @@
    "sha256": "347d4c0f84386d28ec73bbe939ef6ff7286f9ae73e8579c91ad5094b30ae31db"
   },
   "fig-daniel.txt": {
-   "size": 1473364,
-   "sha256": "2be0bc1d083195e84c6b77bbf8628473c8d0eefd50b222a67857a024db1dfac0"
+   "size": 2979620,
+   "sha256": "51093b32eef969150a837cf73b8c545d7ce42f8b2250565963e88ffc3232c3ef"
   },
   "fig-einsatz.txt": {
-   "size": 1491512,
-   "sha256": "cd6e1c75d2aec0e7b634823c2554f29a673eec5f823b6e3122318ff59adc041e"
+   "size": 3093188,
+   "sha256": "a4cef5c07b12a6bab3b398d629057ef29f2f75eb09f5ed7db1e858e319c61d56"
   },
   "fig-geist.txt": {
-   "size": 2095884,
-   "sha256": "dd0fbcbf6ac8275e07437fc1c5dacc1a18dec2c1ae72eb084accd787d7e2b5fb"
+   "size": 4028064,
+   "sha256": "9b24168828e383ca075feb8aa61c4f1473c702a7c8ff8e04a201f131a30f5ca7"
   },
   "fig-kevin.txt": {
-   "size": 1525944,
-   "sha256": "5ab3a40754e89a601576745aaf21ba5d2f25363ef718b9480e25e295244199fd"
+   "size": 3022804,
+   "sha256": "ea1dae31600b3e16906fa2cdc7eaad80282295458af1f3a9bda3b6ed6f661e07"
   },
   "fig-lena.txt": {
-   "size": 1917448,
-   "sha256": "bac9ac2f42f3fa18acb15765dabd355585b32651188780c98be9266c4f75f487"
+   "size": 3586772,
+   "sha256": "a29f3fa8373d4f3fec4be470ffcec4dc846c7c44a3a7d5811e85b7e63af58a14"
   },
   "fig-marco.txt": {
-   "size": 1514528,
-   "sha256": "5b594aa3219315e1b968ac1dc368b722fc17607c9998f4656e8d15189b8f702a"
+   "size": 3046220,
+   "sha256": "3de41dd80a0f5167aa423661d15aad4a3a1f60615babd550c78b6a3271877feb"
   },
   "fig-maske.txt": {
-   "size": 1399732,
-   "sha256": "a3d029ec1605b077e976f1226f29af0347bbf4b38ba72a588b5fa53ed046496f"
+   "size": 2834348,
+   "sha256": "fd36d4819d5ca77954933e5eb3bacd5fba772ec4ebb3390cbf01899c7077a580"
   },
   "fig-mia.txt": {
-   "size": 1807120,
-   "sha256": "5b50dc20aadcac60deeecff262c0279362265e1bbd4861b60003782641432935"
+   "size": 3440992,
+   "sha256": "f21d60329e05e65e615fced16cf6f0d365abc9e2e88d9c3d48ed38a33f7ba539"
   },
   "fig-moto.txt": {
-   "size": 1818412,
-   "sha256": "d399588f9a02351cb3647c9d022331478bfa0f1490f23f7abf01a9d3967e0b8e"
+   "size": 3417864,
+   "sha256": "be7ff74fa1dff95ef011b3ddb0a18b23b91b369924710f8e28c6724118d9e86c"
   },
   "fig-nina.txt": {
-   "size": 1150388,
-   "sha256": "00bb886be156b479dee261626b73a5855d17d6ecf520df1785f0910f735dbd20"
+   "size": 2436508,
+   "sha256": "ce00581fff9b8449e58e409e50e1fc860b3d913746c0b208b90bf93beec29e49"
   },
   "fig-oma.txt": {
-   "size": 2340020,
-   "sha256": "e656bfb4bb0d88bb6d3725d56d67dbfb8903f7eaabfcbe8abd493d4df65ee59e"
+   "size": 4350060,
+   "sha256": "a015eb34f5a63717d07c02435ff8c959bee816b85c6d90142c970641a634f132"
   },
   "fig-polizist.txt": {
-   "size": 1336796,
-   "sha256": "6ab0da5dc8e2df2ba5e2121350c3588bbaedbe4a048cb19e482ed196c6725ebe"
+   "size": 2982972,
+   "sha256": "369ff789fa4657502cbf2e91d253d398a627d7fb86fb7a2f4c6f26f003dd0887"
   },
   "fig-schatten.txt": {
-   "size": 1127704,
-   "sha256": "1ff2f17b8767f156d9333ca7c6b03382ff83e26dac0f61f9ce1cd8fd78e9d3fe"
+   "size": 2935756,
+   "sha256": "913fd1b9a9e03833ce9dc4b013ec33619ac2328e5c29a1f8c40bfd081cc91b77"
   },
   "fig-sheriff.txt": {
-   "size": 1500676,
-   "sha256": "144291ecbedb99c46dfadb14526e7c28d91ee62ea80293408b13bd08c19f6711"
+   "size": 3111212,
+   "sha256": "94e86d3a265812f271841ee36920a728b11c8a6fc329d83c18efaf3d9685d75a"
   },
   "fig-sophie.txt": {
-   "size": 1109128,
-   "sha256": "15e52673fc210a1c13d8b3eb77aefad2417eaccf3979e814206b05a938a40be7"
+   "size": 2458072,
+   "sha256": "5b16be71dcad56394d9c642ab93a46cc6926b010e57395daff0e7590caf5422b"
   },
   "fig-valeria.txt": {
-   "size": 1518892,
-   "sha256": "a47a9f8eca8eaeb2dde04d5e79c17768c251305554a22787a8771e1a33739855"
+   "size": 3047720,
+   "sha256": "9730d57152dcb42a15b359104f11e719b4277c8b01aa4253fbb384c1e9bac978"
   },
   "haus2.txt": {
    "size": 402580,
@@ -220,68 +220,68 @@
    "sha256": "24e95a1b636a2ad0eef225296bb6315c767a07ef49e6e3244a00ba6b5fea9565"
   },
   "npc-daniel.txt": {
-   "size": 349328,
-   "sha256": "dc80ae3fb61602904d297b18795156a4ec373a22baaae9a7f0a01b5780202c71"
+   "size": 860064,
+   "sha256": "5cec5c13edbfc4dcd6fe541844538f633abc5d298b5bb5e336d2083268ce148f"
   },
   "npc-einsatz.txt": {
-   "size": 353944,
-   "sha256": "b1e0dbc2df2f94fd90996c77794971686461b239610cc6a619520ecbb0113da6"
+   "size": 892376,
+   "sha256": "a83cb71a9eaa4b37ec92be57e543638bccd1dcafa05b8246fa578fed94106d96"
   },
   "npc-geist.txt": {
-   "size": 633920,
-   "sha256": "8ef9e22003560fc1a4f8dcf535372af4e0de1467f1a8bc0a8ab25d18d47fbfd3"
+   "size": 1200892,
+   "sha256": "9410992d94465b985d218b474b24edbf293bc88b63ad1bcd46ecc8d32b1d1973"
   },
   "npc-kevin.txt": {
-   "size": 347180,
-   "sha256": "55faf1579f8b65478f9a969975e87656e9e6c6eb00d67ebd1e2c2a9af6e72d3c"
+   "size": 853460,
+   "sha256": "dd5fbadc257ba551296f547c92c2e5c1963763575653189f20c0b21cecc0939e"
   },
   "npc-lena.txt": {
-   "size": 402684,
-   "sha256": "ee055ff17a47655d8af5fc55f8fa799f7ac9ae31fe878ade54370b632476a03f"
+   "size": 992084,
+   "sha256": "b749f8cff7db407ea3b05b9334eb1b91f0fe43ba0cf6c488f8b1ec76f45cc19f"
   },
   "npc-marco.txt": {
-   "size": 371336,
-   "sha256": "14fb3c3aaee904dacdabe4f6d30f71b954862480b7052f84e283484c1657186d"
+   "size": 888464,
+   "sha256": "e2e398f26a07369d4d1c4cdbe333ead4db7571743b050322ade4835a799889a8"
   },
   "npc-maske.txt": {
-   "size": 335816,
-   "sha256": "79026a3fbe6005e64138fc9357dc454c114d2e23a9d38f1a043b63d58d82daa8"
+   "size": 818708,
+   "sha256": "8e8c634b29fffcd7097f0f61248fcddeadc39f5d38676d37415c08f532406c6f"
   },
   "npc-mia.txt": {
-   "size": 411560,
-   "sha256": "6b0ad8429f9e887fa3eb1ba653e7c7a6c04914aa351375431b9d5dbd41d02c27"
+   "size": 992380,
+   "sha256": "e9e84486138cc7f3b0732ae0dc6634c5993615a95b600bcf05689fd615420713"
   },
   "npc-moto.txt": {
-   "size": 380312,
-   "sha256": "5503776f885b214f5481385703dbaacd051e895a538404c41ea30a77cba707cf"
+   "size": 955528,
+   "sha256": "98de857afb1010418f5a1ef448598430b25d72366d4994a40377f910de4b92a4"
   },
   "npc-nina.txt": {
-   "size": 318708,
-   "sha256": "ec97911f793762cfd1a8c15dcf9f074a542de083e5c0abc798d62b3db2724023"
+   "size": 767576,
+   "sha256": "835ba27400aa2b56d75a71507628c6e8b693ec96d3e09d41fb08e35aaa686a4d"
   },
   "npc-oma.txt": {
-   "size": 371516,
-   "sha256": "cf54933a50ee9306859eee83db1f7cb80a84b6e9ff6aa4c7c6bfdfaef19af97c"
+   "size": 1065932,
+   "sha256": "bb2c7a8da514d6a6a135758a655902a82db6318281385a9789e982fba0bd7cdc"
   },
   "npc-polizist.txt": {
-   "size": 481780,
-   "sha256": "b5cd83f3de38e06099a50cf4f0c57ced87fb1456cd62e7979ee9bed63290dbb1"
+   "size": 895480,
+   "sha256": "46630e4694f0cabb367b785bed9dc09d17ada9322aa27242198a02900543ea2c"
   },
   "npc-schatten.txt": {
-   "size": 246396,
-   "sha256": "cbc8ebd5ce82f15930e709666b22f895ca1cd22a204d3baa274b49821dc1d6f3"
+   "size": 879352,
+   "sha256": "6ec8a16d142cec5834ae6cfcd834f1137815259f978b5f6788ef60c3db7ccc8e"
   },
   "npc-sheriff.txt": {
-   "size": 376264,
-   "sha256": "9b1b3b094b7c26f5a50271df2ecdcbb97d349f96173f997281f1b684895ff040"
+   "size": 925820,
+   "sha256": "13844577efc668acd8b2ad36fa69c4a13066580d1610194ac30058916534b998"
   },
   "npc-sophie.txt": {
-   "size": 347576,
-   "sha256": "245221dc485232bebdf2510ab42229d2b9069e542183b2c6c0aa7005c1893a2d"
+   "size": 818548,
+   "sha256": "2cbe2819b6aae56be6fe8fdbcfc7871d8047f45701f992a5d78cdd44fd83ded4"
   },
   "npc-valeria.txt": {
-   "size": 652980,
-   "sha256": "9e0e49bb33cf3bce25e3bc84b9f394d479ce5cfcf963f06dbe010c8c5f9fe589"
+   "size": 925016,
+   "sha256": "3231096832d7f4f898034ef8abed98477fc1eee9b21dc55b8bdd13a248f5d577"
   },
   "offroad.txt": {
    "size": 2083496,
