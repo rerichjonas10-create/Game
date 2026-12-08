@@ -1,0 +1,30 @@
+APEX HORIZON – Online spielen (dein PC ist der Server)
+=====================================================
+
+Einmalig
+1. Node.js installieren: https://nodejs.org (LTS-Version, einfach durchklicken).
+2. Diese Dateien im selben Ordner lassen:
+   APEX HORIZON ONLINE.bat, apex-server.js, apex-horizon.html
+
+Spielen
+3. Doppelklick auf "APEX HORIZON ONLINE.bat".
+   Das Spiel öffnet sich in einem eigenen Fenster und verbindet sich online.
+   Beim allerersten Mal gibst du deinen Namen ein und tippst VERBINDEN.
+   Danach geht es automatisch.
+4. Fragt Windows nach der Firewall: "Zugriff zulassen" anklicken.
+5. Unten in der Taskleiste liegt ein kleines Fenster "APEX HORIZON Server".
+   Das ist der Server: offen lassen, solange ihr spielt. Schließen = Server aus.
+   Darin steht auch die Adresse für andere, z. B. http://192.168.0.20:8080
+
+Mitspieler im selben WLAN
+- Die Adresse aus dem Server-Fenster im Browser öffnen (auch am Handy),
+  dann im Menü ONLINE, Namen eingeben, VERBINDEN.
+
+Freunde außerhalb deines WLANs
+- Geht nur mit einer Portfreigabe für Port 8080 im Router (z. B. FritzBox: Internet > Freigaben).
+  Dann ist dein PC aus dem Internet erreichbar. Frag am besten deine Eltern, bevor du am Router
+  etwas änderst. Die Freunde öffnen dann http://DEINE-ÖFFENTLICHE-IP:8080
+
+Gut zu wissen
+- Bis zu 16 Spieler. Verkehr, Fußgänger und Polizei sind bei jedem Spieler eigene.
+- Der Claude-Link vom Spiel ist nur für Einzelspieler.
