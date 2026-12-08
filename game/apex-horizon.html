@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.90 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.91 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1667,7 +1667,7 @@ const P198 = { off: false, scan: 0, ao: null, aoTex: null, gas: null, gasTint: 0
 function p198AoTex() {
   if (P198.aoTex) return P198.aoTex;
   const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
-  const gr = g.createRadialGradient(32, 64, 4, 32, 64, 62); gr.addColorStop(0, 'rgba(0,0,0,0.85)'); gr.addColorStop(0.55, 'rgba(0,0,0,0.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  const gr = g.createRadialGradient(32, 64, 2, 32, 64, 31); gr.addColorStop(0, 'rgba(0,0,0,0.85)'); gr.addColorStop(0.55, 'rgba(0,0,0,0.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
   g.setTransform(1, 0, 0, 2, 0, -64); g.fillStyle = gr; g.fillRect(0, 0, 64, 128);
   P198.aoTex = new THREE.CanvasTexture(c); return P198.aoTex;
 }
@@ -1793,6 +1793,102 @@ function p198Tick(dt) {
   if (P198.sign) P198.sign.emissiveIntensity = 0.15 + 1.1 * night;
   if (P198.pool) { P198.pool.visible = night > 0.3 && !P198.off; P198.pool.material.opacity = 0.85 * smooth(0.3, 0.7, night); }
   if (P198.heads) { const e = night > 0.35 ? 1.6 : 0; for (const m of P198.heads) m.emissiveIntensity = e; }
+}
+// ---------------------------------------------------------------------------
+// p200 Realistischer Stadt-Look (nach Jonas' Vorlagebild: Morgenlicht, Dunst, dunkler Asphalt, Glasfassaden).
+//  - Filmische Farbabstimmung im Tonemapping-Baustein (alle Geraete, ohne Mehrkosten): Farben etwas zurueck,
+//    weiche S-Kurve, Schatten kuehl, Lichter warm, Schwarz leicht angehoben.
+//  - Gebaeude: jedes Haus bekommt seinen eigenen Farbton (Putz, Ziegel, Stein, Glas), Fassaden mit Alterung
+//    (Regenspuren unter Fenstern, Fensterbaenke, Flecken), Glasfassaden spiegeln staerker.
+//  - Strassen: dunklerer Asphalt mit mehr Rissen, Teernaehten (glaenzen), Flicken und feuchten Stellen (spiegeln).
+//  - Gehwege: grauer Beton statt fast weiss, Flecken.
+//  - Tagsueber Luftdunst in der Ferne (warm zur Sonne hin).
+// Abschalten zum Vergleich (Dunst): __apexDebug.P200.off = true. Texturen/Farben werden beim Stadtbau erzeugt.
+// ---------------------------------------------------------------------------
+const P200 = { off: false, haze: 1, warm: new THREE.Color('#d9cdb6'), cool: new THREE.Color('#b9c4cc'), _c: new THREE.Color() };
+(() => {
+  const C = THREE.ShaderChunk;
+  C.tonemapping_pars_fragment += `
+vec3 p200Grade(vec3 c) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(mix(vec3(l), c, 0.88), 0.0);
+  vec3 s = clamp(c, 0.0, 1.0); c = mix(c, s * s * (3.0 - 2.0 * s), 0.32);
+  c *= mix(vec3(0.955, 0.995, 1.045), vec3(1.035, 1.0, 0.955), smoothstep(0.08, 0.65, l));
+  return c * 0.975 + vec3(0.010, 0.011, 0.013);
+}`;
+  C.tonemapping_fragment = C.tonemapping_fragment.replace('gl_FragColor.rgb = p196Grade( toneMapping( gl_FragColor.rgb ) );', 'gl_FragColor.rgb = p200Grade( p196Grade( toneMapping( gl_FragColor.rgb ) ) );');
+})();
+// Farbtoene je Haus (multipliziert die Fassadentextur; Weiss = unveraendert)
+const P200_TINT = {
+  buero: ['#ffffff', '#e6edf5', '#f2f2f0', '#dbe3ec', '#eef0e6'],
+  modern: ['#ffffff', '#f4ebdc', '#e8e2d6', '#f7eee2', '#dcdcd8', '#ece6f0'],
+  ziegel: ['#ffffff', '#efd5c6', '#f4c6b0', '#d9b6a4', '#c89c88', '#e8d8c8'],
+  putz: ['#ffffff', '#fff0d2', '#ffe0c8', '#efe6da', '#e4ebee', '#fff1bc', '#f5d6c0', '#e2ecdc'],
+  beton: ['#ffffff', '#f0ebe2', '#e1e4e7', '#d4d1ca', '#ebe4d8'],
+  kontor: ['#ffffff', '#ead2c4', '#d8b6a2', '#f0dcc8'],
+  glas: ['#ffffff', '#dfeef0', '#e6eaf6', '#eef4ea', '#d8e4ee']
+};
+const _p200r = rng(2024);
+function p200Tint(style) {
+  const st = FACADES[style], L = (st && P200_TINT[st.name]) || ['#ffffff'];
+  const c = srgb(L[Math.floor(_p200r() * L.length)]), k = 0.94 + _p200r() * 0.08;   // dazu leicht heller/dunkler
+  return c.multiplyScalar(Math.min(1, k));
+}
+function p200Facade(g, st, r, S, cw, rh) {   // Alterung der Fassaden-Kachel (nach den Fenstern, vor den Gesimsbaendern)
+  const glass = st.metal > 0.3;
+  // grosse, weiche Tonflecken (Putz nie ganz gleichmaessig)
+  for (let i = 0; i < 10; i++) { const x = r() * S, y = r() * S, rad = S * (0.12 + r() * 0.25); const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, r() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,250,240,0.05)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S); }
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const wx = x * cw + cw * st.mx, wy = y * rh + rh * st.my, ww = cw * (1 - 2 * st.mx), wh = rh * (1 - 2 * st.my);
+    if (!glass) {
+      g.fillStyle = 'rgba(235,232,224,0.55)'; g.fillRect(wx - 5, wy + wh + 2, ww + 10, 3);          // Fensterbank
+      const sl = rh * (0.25 + r() * 0.35), gr = g.createLinearGradient(0, wy + wh + 5, 0, wy + wh + 5 + sl);   // Regenspur darunter
+      gr.addColorStop(0, 'rgba(20,18,16,' + (0.10 + r() * 0.08) + ')'); gr.addColorStop(1, 'rgba(20,18,16,0)');
+      g.fillStyle = gr; g.fillRect(wx + ww * 0.1, wy + wh + 5, ww * 0.8, sl);
+      g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(wx, wy, ww, 2);                                  // Laibung oben (Schatten)
+    } else {
+      const gr = g.createLinearGradient(wx, wy, wx + ww, wy + wh);                                   // Himmelsspiegelung im Glas
+      gr.addColorStop(0, 'rgba(225,235,245,0.22)'); gr.addColorStop(0.45, 'rgba(225,235,245,0.04)'); gr.addColorStop(1, 'rgba(0,0,0,0.08)');
+      g.fillStyle = gr; g.fillRect(wx, wy, ww, wh);
+    }
+  }
+  if (!glass) { const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, 'rgba(0,0,0,0.06)'); gr.addColorStop(0.15, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.04)'); g.fillStyle = gr; g.fillRect(0, 0, S, S); }
+}
+function p200Asph(g, s, rough) {   // zusaetzliche Risse, Teernaehte, Flicken, feuchte Stellen (gleicher Zufall fuer Farbe + Rauheit)
+  const r = rng(2001), k = s / 512;
+  for (let i = 0; i < 5; i++) {                       // feuchte Stellen: dunkler, glatt (spiegeln)
+    const x = r() * s, y = r() * s, a = (20 + r() * 50) * k, b = a * (0.35 + r() * 0.5), rot = r() * 3;
+    g.fillStyle = rough ? 'rgba(0,0,0,0.24)' : 'rgba(8,9,11,0.2)'; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(x + a * 0.4, y + b * 0.3, a * 0.55, b * 0.6, rot + 0.4, 0, 7); g.fill(); }
+  for (let i = 0; i < 3; i++) {                       // Teernaehte: breite dunkle Linien, glaenzend
+    let x = r() * s, y = r() * s, d = r() * 6.28; g.strokeStyle = rough ? 'rgba(0,0,0,0.5)' : 'rgba(10,10,12,0.42)'; g.lineWidth = 3.2 * k; g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 14; j++) { d += (r() - 0.5) * 0.9; x += Math.cos(d) * 14 * k; y += Math.sin(d) * 14 * k; g.lineTo(x, y); } g.stroke(); }
+  g.lineWidth = 1.2 * k;                              // feine Risse mit Verzweigungen
+  for (let i = 0; i < 9; i++) {
+    let x = r() * s, y = r() * s, d = r() * 6.28; g.strokeStyle = rough ? 'rgba(255,255,255,0.55)' : 'rgba(8,8,10,0.6)'; g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 10; j++) { d += (r() - 0.5) * 1.6; x += Math.cos(d) * 7 * k; y += Math.sin(d) * 7 * k; g.lineTo(x, y);
+      if (r() < 0.2) { let bx = x, by = y, bd = d + (r() < 0.5 ? 1 : -1) * (0.6 + r()); g.moveTo(bx, by); for (let m = 0; m < 4; m++) { bd += (r() - 0.5); bx += Math.cos(bd) * 5 * k; by += Math.sin(bd) * 5 * k; g.lineTo(bx, by); } g.moveTo(x, y); } }
+    g.stroke(); }
+  if (!rough) for (let i = 0; i < 2; i++) { const w = (40 + r() * 70) * k, h = (25 + r() * 50) * k, x = r() * (s - w), y = r() * (s - h);   // Flicken (neuer, dunkler Asphalt)
+    g.fillStyle = 'rgba(14,14,17,0.26)'; g.fillRect(x, y, w, h); g.strokeStyle = 'rgba(8,8,10,0.4)'; g.lineWidth = 1.5 * k; g.strokeRect(x, y, w, h); }
+}
+function p200Walk(g, s) {   // Gehweg: Flecken, ausgebrochene Kanten, Kaugummi
+  const r = rng(2002);
+  for (let i = 0; i < 7; i++) { const x = r() * s, y = r() * s, rad = (8 + r() * 26) * s / 256; const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, 'rgba(30,28,26,' + (0.08 + r() * 0.1) + ')'); gr.addColorStop(1, 'rgba(30,28,26,0)'); g.fillStyle = gr; g.fillRect(0, 0, s, s); }
+  g.fillStyle = 'rgba(40,40,40,0.35)'; for (let i = 0; i < 40; i++) g.fillRect(r() * s, r() * s, 2, 2);
+}
+function p200Render() {   // Luftdunst tagsueber (Ferne heller/waermer), dann wie bisher p195Render
+  const f = scene.fog, on = !P200.off && f && f.color && mapId === 'city' && typeof DN !== 'undefined' && DN.init;
+  let n0 = 0, f0 = 0, c0 = null;
+  if (on) {
+    const day = Math.max(0, 1 - DN.night * 1.6) * (1 - 0.7 * (P195.r || 0)) * P200.haze;
+    if (day > 0.01) { n0 = f.near; f0 = f.far; c0 = P200._c.copy(f.color);
+      f.near = n0 * (1 - 0.55 * day); f.far = f0 * (1 - 0.28 * day);
+      f.color.lerp(DN.dusk > 0.2 ? P200.warm : P200.cool, 0.5 * day); }
+  }
+  try { p195Render(); } finally { if (c0) { f.near = n0; f.far = f0; f.color.copy(c0); } }
 }
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
@@ -8915,6 +9011,7 @@ function facadeTexture(st, seed) {
     g.fillStyle = st.frame; g.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
     if (!st.tall) g.fillRect(wx, wy + wh * 0.38, ww, 3);
   }
+  p200Facade(g, st, r, S, cw, rh);   // p200
   if (st.band) { g.fillStyle = st.band; for (let y = 0; y < 4; y++) g.fillRect(0, y * rh + rh - 7, S, 7); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -10657,11 +10754,11 @@ function buildCity() {
     for (const pts of cracks) { g.beginPath(); pts.forEach(([x, y], k) => k ? g.lineTo(x * s, y * s) : g.moveTo(x * s, y * s)); g.stroke(); }
     if (!rough) { g.fillStyle = 'rgba(20,20,24,0.22)'; g.fillRect(s * 0.62, s * 0.1, s * 0.22, s * 0.14); g.fillRect(s * 0.08, s * 0.7, s * 0.12, s * 0.2); }   // Flicken
   };
-  const asph = noiseCanvas(512, [60, 62, 66], 20, (g, s) => paintAsph(g, s, false), { speckle: 0.07, coarse: 0.7 });
-  const asphR = noiseCanvas(256, [150, 150, 150], 30, (g, s) => paintAsph(g, s, true), { coarse: 1.2 });
+  const asph = noiseCanvas(512, [44, 46, 49], 20, (g, s) => { paintAsph(g, s, false); p200Asph(g, s, false); }, { speckle: 0.07, coarse: 0.7 });
+  const asphR = noiseCanvas(256, [150, 150, 150], 30, (g, s) => { paintAsph(g, s, true); p200Asph(g, s, true); }, { coarse: 1.2 });
   asphR.encoding = THREE.LinearEncoding;
   // Boden: Asphalt; im Sueden Platz fuer den Flughafen (eigener Rasen im Modell)
-  const gMat = new THREE.MeshStandardMaterial({ map: asph, roughnessMap: asphR, roughness: 0.9, metalness: 0.15, envMap: cityEnv, envMapIntensity: 1.0 });
+  const gMat = new THREE.MeshStandardMaterial({ map: asph, roughnessMap: asphR, roughness: 0.9, metalness: 0.15, envMap: cityEnv, envMapIntensity: 0.5 });
   // ===== WELT 2: Strassennetz als Graph (Kurven, Kreisverkehre, Sackgassen), Gelaende mit Huegeln =====
   rnLayout(); rnCountry(); rnBuild(); terrBuild(); TR.samp = null;
   CITY.RN = RN;
@@ -10689,7 +10786,8 @@ function buildCity() {
       B.quad([q[0], y0, q[1]], [p[0], y0, p[1]], [p[0], y1, p[1]], [q[0], y1, q[1]], [dz / l, 0, -dx / l], [0, 0, l / uvs, (y1 - y0) / uvs]); }
   };
   // ---- Gehwege: jede Stadtflaeche ist ein erhoehter Block (Bordstein), aussen um die Stadt ein Gehwegstreifen ----
-  const walkTex = noiseCanvas(256, [150, 150, 146], 14, (g, s) => {
+  const walkTex = noiseCanvas(256, [122, 121, 116], 14, (g, s) => {
+    p200Walk(g, s);   // p200
     g.strokeStyle = 'rgba(70,70,70,0.45)'; g.lineWidth = 2;
     for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * s / 4, 0); g.lineTo(i * s / 4, s); g.stroke(); g.beginPath(); g.moveTo(0, i * s / 4); g.lineTo(s, i * s / 4); g.stroke(); }
   }, { coarse: 0.5 });
@@ -10741,7 +10839,7 @@ function buildCity() {
     f.hasPlot = hasPlot;
     if (!hasPlot && Math.abs(polyArea(L)) > 200) { const holes = pip(L, 0, 188) ? [[[fleetRect[0] - 4, fleetRect[1] - 4], [fleetRect[0] - 4, fleetRect[3] + 4], [fleetRect[2] + 4, fleetRect[3] + 4], [fleetRect[2] + 4, fleetRect[1] - 4]]] : null; polyTop(grassB, L, holes, CURB_H + 0.012, 6); f.green = true; }
   }
-  const grassT = noiseCanvas(256, [66, 98, 44], 30, null, { coarse: 1.4, gTint: 1.2 }); grassT.repeat.set(1, 1);
+  const grassT = noiseCanvas(256, [64, 86, 46], 30, null, { coarse: 1.4, gTint: 1.15 }); grassT.repeat.set(1, 1);
   const grassGeo = grassB.build();
   { const p = grassGeo.attributes.position, u = grassGeo.attributes.uv; for (let k = 0; k < p.count; k++) u.setXY(k, p.getX(k) / 6, p.getZ(k) / 6); }
   const grassMesh = new THREE.Mesh(grassGeo, new THREE.MeshLambertMaterial({ map: grassT, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })); grassMesh.receiveShadow = true; group.add(grassMesh);
@@ -10760,7 +10858,7 @@ function buildCity() {
       polyTop(asphB, ccw(P), [Q], RY, 16); islands.push({ n, r: ri }); continue; }
     fanTop(asphB, n.x, n.z, n.poly, RY, 16);
   }
-  { const am = new THREE.Mesh(asphB.build(), p195Tag(new THREE.MeshStandardMaterial({ map: asph, roughnessMap: asphR, roughness: 0.9, metalness: 0.15, envMap: cityEnv, envMapIntensity: 1.0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 'asph'));
+  { const am = new THREE.Mesh(asphB.build(), p195Tag(new THREE.MeshStandardMaterial({ map: asph, roughnessMap: asphR, roughness: 0.9, metalness: 0.15, envMap: cityEnv, envMapIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 'asph'));
     am.receiveShadow = true; group.add(am); }
   // Kreisel-Inseln: Rasen mit Bordstein, ein Baum in der Mitte (kann umgefahren werden)
   const islandTrees = [];
@@ -10814,13 +10912,14 @@ function buildCity() {
   { const T = TERR; for (let j = 0; j <= T.nz; j++) for (let i = 0; i <= T.nx; i++) { const x = T.x0 + i * T.C, z = T.z0 + j * T.C; if (Math.abs(x) > 320 || z < -300 || z > 300) continue; if (cityCovered(x, z)) T.h[j * (T.nx + 1) + i] -= 0.3; } }
 
   // Gebaeude: je Fassadenstil eine Geometrie, dazu Daecher und Dachaufbauten
-  const facadeB = FACADES.map(() => new GeoBuilder()), roofB = new GeoBuilder(true), roofTex = noiseCanvas(128, [200, 200, 200], 26);
+  const facadeB = FACADES.map(() => { const b = new GeoBuilder(true); b.defCol = new THREE.Color(1, 1, 1); return b; }), roofB = new GeoBuilder(true), roofTex = noiseCanvas(128, [200, 200, 200], 26);
   const SHOP_H = 4.5, shopB = [0, 1, 2].map(() => new GeoBuilder()), awnB = new GeoBuilder(true);
   const AWN = ['#2f4f3f', '#7a2b24', '#23384f', '#4a4a4a', '#8a6a2a'].map(srgb);
   const ROOFS = ['#8f8f8b', '#6e7072', '#b0583c', '#a39c90', '#94503a', '#4f7d6e'].map(srgb), r3 = rng(99);
   let ROT_B = false;
   const addBuilding = (x0, z0, x1, z1, h, style, shops, front) => {
     roofB.defCol = ROOFS[Math.floor(r3() * (r3() < 0.15 ? 6 : 5))];   // Dachfarben, selten Kupfer-Gruen
+    if (facadeB[style]) facadeB[style].defCol = p200Tint(style);   // p200: eigener Farbton je Haus
     if (front) {   // begehbarer Laden im Erdgeschoss, Obergeschosse darueber
       facadeB[style].sides(x0, z0, SHOP_H, x1, z1, h, 12, 14);
       for (const f of ['x0', 'x1', 'z0', 'z1']) if (f !== front) facadeB[style].face(f, x0, z0, 0, x1, z1, SHOP_H, 12, 14);
@@ -11122,7 +11221,7 @@ function buildCity() {
   });
   { const m = new THREE.Mesh(awnB.build(), new THREE.MeshLambertMaterial({ vertexColors: true })); m.castShadow = true; m.receiveShadow = true; group.add(m); }
   FACADES.forEach((st, k) => {
-    const fT = facadeTexture(st, 100 + k), m = new THREE.Mesh(facadeB[k].build(), new THREE.MeshStandardMaterial({ map: fT, roughness: st.rough, metalness: st.metal, envMap: cityEnv, envMapIntensity: 1.0, emissive: 0xffffff, emissiveMap: fT.litTex, emissiveIntensity: 0 }));
+    const fT = facadeTexture(st, 100 + k), m = new THREE.Mesh(facadeB[k].build(), new THREE.MeshStandardMaterial({ map: fT, vertexColors: true, roughness: st.rough, metalness: st.metal, envMap: cityEnv, envMapIntensity: st.metal > 0.3 ? 1.5 : 1.0, emissive: 0xffffff, emissiveMap: fT.litTex, emissiveIntensity: 0 }));
     m.material.userData.litWin = true;
     m.castShadow = true; m.receiveShadow = true; group.add(m);
   });
@@ -18295,7 +18394,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -18452,7 +18551,7 @@ function frameBody(now) {
   if (tab) { scene.fog.near = fn * 0.6; scene.fog.far = ff * 0.65; const cf = ff * 0.65 + 30; if (Math.abs(camera.far - cf) > 1) { camera.far = cf; camera.updateProjectionMatrix(); } }
   else if (camera.far !== 1500) { camera.far = 1500; camera.updateProjectionMatrix(); }
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
-  p195Render();   // p195 (ruft p190Render)
+  p200Render();   // p200 Luftdunst (ruft p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
 }

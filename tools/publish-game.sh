@@ -8,6 +8,7 @@
 # Beispiel (Quellstand src-current):
 #   cd src && python3 build.py && cp ../jungle.txt web/dist/
 #   tools/publish-game.sh src/web/dist 1.0.91 src/srv/apex-server.js
+# Optional: PUBLISH_MSG_EXTRA="Co-Authored-By: ..." haengt Zeilen an die Commit-Nachricht.
 set -e
 cd "$(dirname "$0")/.."
 DIST=$1; VER=$2; shift 2
@@ -19,6 +20,6 @@ if [ ! -f game/manifest.json ]; then
 fi
 python3 tools/make-game-pack.py "$DIST" "$VER" "$@"
 git add game
-git commit -qm "Spiel v$VER fuer die PC-App" || true
+git commit -qm "Spiel v$VER fuer die PC-App" ${PUBLISH_MSG_EXTRA:+-m "$PUBLISH_MSG_EXTRA"} || true
 for i in 1 2 3 4; do git push -u origin "$BR" && break; sleep $((i*4)); done
 echo "Fertig: Die PC-App laedt v$VER beim naechsten Start."
