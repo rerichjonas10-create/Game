@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.91 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.92 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1889,6 +1889,345 @@ function p200Render() {   // Luftdunst tagsueber (Ferne heller/waermer), dann wi
       f.color.lerp(DN.dusk > 0.2 ? P200.warm : P200.cool, 0.5 * day); }
   }
   try { p195Render(); } finally { if (c0) { f.near = n0; f.far = f0; f.color.copy(c0); } }
+}
+// ---------------------------------------------------------------------------
+// p201: Mehr Spielspass. Fahr-Punkte mit Combo (Drift, Beinahe-Unfall, Vollgas, Wheelie, Sprung),
+// Level mit Belohnungen, 3 Tagesziele, Blitzer mit Rekorden, 30 versteckte Sammel-Sterne,
+// spontane Herausforderungen (Geldkoffer, Drift, Tempo, Beinahe-Unfaelle). Speicher: SAVE.data.p201.
+// Alles laeuft nur in der Stadt-Welt und nur, wenn das Spiel laeuft. Debug: __apexDebug.P201.
+// ---------------------------------------------------------------------------
+const P201 = {
+  on: true, err: null, ui: null, self: false, t: 0,
+  cb: { pts: 0, mult: 1, tricks: [], last: -9, kinds: new Set(), label: '', lost: 0 },   // laufende Combo
+  vPrev: 0, crashAcc: 0, crashT: -9, near: new Map(), airT: 0, prevX: null, prevZ: null,
+  bz: null, col: null, colMesh: null, ev: null, evNext: 0, beacon: null, hiT: 0, nearSel: 0,
+  LV_TITLES: [[1, 'Fahrschüler'], [3, 'Straßenfahrer'], [6, 'Kurvenkünstler'], [10, 'Drift-König'], [15, 'Stadtlegende'], [20, 'APEX-Legende']],
+  GOALS: {
+    drift: { t: 'Sammle {n} Drift-Punkte', n: 3000 },
+    near: { t: '{n} Beinahe-Unfälle', n: 5 },
+    kmh: { t: 'Erreiche {n} km/h', n: 180, max: true },
+    dist: { t: 'Fahre {n} km', n: 8000, km: true },
+    combo: { t: 'Eine Combo über {n} Punkte', n: 4000, max: true },
+    earn: { t: 'Verdiene {n} € mit Aufträgen', n: 2500 },
+    blitz: { t: 'Fahre über 120 km/h durch {n} Blitzer', n: 3 },
+    star: { t: 'Finde {n} Sammel-Sterne', n: 2 },
+    chal: { t: 'Schaffe {n} spontane Herausforderungen', n: 2 },
+    walk: { t: 'Laufe {n} km zu Fuß', n: 600, km: true }
+  },
+  GOAL_CASH: 1500, GOAL_XP: 300, ALL_CASH: 2500, NSTAR: 30
+};
+const p201Fmt = (n) => Math.round(n).toLocaleString('de-DE');
+function p201S() {   // Spielstand (wird beim ersten Zugriff angelegt)
+  const d = SAVE.data; if (!d.p201) d.p201 = { xp: 0, lv: 1, day: '', goals: [], gp: {}, bz: {}, col: '', best: { combo: 0, kmh: 0 }, n: { near: 0, chal: 0, combos: 0 } };
+  return d.p201;
+}
+function p201Need(lv) { return 400 + lv * 200; }
+function p201Title(lv) { let t = P201.LV_TITLES[0][1]; for (const q of P201.LV_TITLES) if (lv >= q[0]) t = q[1]; return t; }
+
+// --- Toene (klein, ueber den Spiel-Mixer) ---
+function p201Tone(freqs, dur, type, vol) {
+  if (typeof audio === 'undefined' || !audio || !soundOn) return;
+  try { const t0 = audio.ctx.currentTime; freqs.forEach((f, i) => { const t = t0 + i * dur * 0.8, o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+    o.type = type || 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol || 0.12, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(audio.master); o.start(t); o.stop(t + dur + 0.05); }); } catch (e) {}
+}
+
+// --- Oberflaeche ---
+function p201Ui() {
+  if (P201.ui) return P201.ui;
+  const css = document.createElement('style');
+  css.textContent = `
+#p201Lv { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 84px); left: calc(env(safe-area-inset-left, 0px) + 28px + min(28vh, 136px)); display: none; z-index: 6; min-width: 118px; padding: 5px 10px 6px; border-radius: 10px;
+  background: rgba(10,14,22,0.62); border: 1px solid rgba(255,255,255,0.16); color: #fff; font: 700 12px var(--font-display, Arial); letter-spacing: 0.04em; cursor: pointer; text-align: left; }
+body.incity #p201Lv { display: block; }
+body.vcOn #p201Lv { display: none; }
+#p201Lv b { color: #ffd34d; font-size: 15px; } #p201Lv i { display: block; height: 4px; margin-top: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); overflow: hidden; }
+#p201Lv i s { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffb347, #ffe066); }
+#p201Lv em { display: block; font-style: normal; font-size: 10px; color: #9fe8a8; margin-top: 3px; font-weight: 600; }
+#p201Cb { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 122px); left: 50%; transform: translateX(-50%); z-index: 6; pointer-events: none; text-align: center; opacity: 0; transition: opacity .25s;
+  font-family: var(--font-display, Arial); color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,0.85); white-space: nowrap; }
+#p201Cb.show { opacity: 1; }
+#p201Cb .pt { font-size: 30px; font-weight: 800; color: #ffe066; } #p201Cb .mu { font-size: 18px; font-weight: 800; color: #ff8c3a; margin-left: 6px; }
+#p201Cb .tr { font-size: 13px; font-weight: 700; letter-spacing: 0.06em; color: #fff; opacity: 0.92; }
+#p201Cb .bar { width: 140px; height: 3px; margin: 3px auto 0; background: rgba(255,255,255,0.2); border-radius: 2px; overflow: hidden; } #p201Cb .bar s { display: block; height: 100%; background: #ffe066; }
+#p201Cb.bank .pt { color: #5dff8f; } #p201Cb.lost .pt { color: #ff5a4f; }
+#p201Ev { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 88px); left: 50%; transform: translateX(-50%); z-index: 6; display: none; pointer-events: none; padding: 5px 14px; border-radius: 10px;
+  background: rgba(20,16,6,0.72); border: 1px solid rgba(255,211,77,0.6); color: #ffe7a0; font: 700 13px var(--font-display, Arial); white-space: nowrap; }
+#p201Ev.show { display: block; }
+#p201Big { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; pointer-events: none; }
+#p201Big.show { display: flex; animation: p201pop 2.6s ease forwards; }
+#p201Big div { text-align: center; padding: 16px 30px; border-radius: 16px; background: rgba(8,10,18,0.78); border: 2px solid #ffd34d; color: #fff; font-family: var(--font-display, Arial); box-shadow: 0 0 40px rgba(255,200,60,0.35); }
+#p201Big h2 { margin: 0; font-size: 30px; color: #ffd34d; letter-spacing: 0.05em; } #p201Big p { margin: 6px 0 0; font-size: 15px; }
+@keyframes p201pop { 0% { opacity: 0; transform: scale(0.7); } 10% { opacity: 1; transform: scale(1.05); } 16% { transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+#p201Flash { position: fixed; inset: 0; z-index: 29; background: #fff; opacity: 0; pointer-events: none; transition: opacity .35s; }
+#p201Pn { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.55); }
+#p201Pn.show { display: flex; }
+#p201Pn .box { width: min(92vw, 520px); max-height: 88vh; overflow: auto; padding: 16px 18px; border-radius: 16px; background: #10141d; border: 1px solid rgba(255,255,255,0.15); color: #fff; font: 14px Arial, sans-serif; }
+#p201Pn h3 { margin: 0 0 2px; font: 800 20px var(--font-display, Arial); color: #ffd34d; } #p201Pn h4 { margin: 14px 0 6px; font: 800 13px var(--font-display, Arial); letter-spacing: 0.08em; color: #9fb4d8; }
+#p201Pn .g { padding: 7px 10px; margin: 5px 0; border-radius: 9px; background: rgba(255,255,255,0.06); } #p201Pn .g.ok { background: rgba(60,200,110,0.18); }
+#p201Pn .g i { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: rgba(255,255,255,0.15); overflow: hidden; } #p201Pn .g i s { display: block; height: 100%; background: #ffd34d; } #p201Pn .g.ok i s { background: #4fdc83; }
+#p201Pn .row { display: flex; justify-content: space-between; padding: 3px 0; color: #d7deea; } #p201Pn small { color: #8f9bb0; }
+#p201Pn button { margin-top: 14px; width: 100%; padding: 11px; border: 0; border-radius: 10px; background: #ffd34d; color: #111; font: 800 15px var(--font-display, Arial); }
+`;
+  document.head.appendChild(css);
+  const mk = (id, tag) => { const e = document.createElement(tag || 'div'); e.id = id; document.body.appendChild(e); return e; };
+  const lv = mk('p201Lv', 'button'); lv.type = 'button'; lv.setAttribute('aria-label', 'Level und Tagesziele');
+  lv.addEventListener('click', (e) => { e.stopPropagation(); p201Panel(true); });
+  const pn = mk('p201Pn'); pn.addEventListener('click', (e) => { if (e.target === pn || e.target.tagName === 'BUTTON') p201Panel(false); });
+  P201.ui = { lv, cb: mk('p201Cb'), ev: mk('p201Ev'), big: mk('p201Big'), flash: mk('p201Flash'), pn };
+  p201LvUi();
+  return P201.ui;
+}
+function p201LvUi() {
+  const U = P201.ui; if (!U) return; const s = p201S(), need = p201Need(s.lv), done = s.goals.filter(g => g.done).length;
+  U.lv.innerHTML = 'LEVEL <b>' + s.lv + '</b> · ' + p201Title(s.lv) + '<i><s style="width:' + Math.min(100, s.xp / need * 100).toFixed(1) + '%"></s></i><em>Tagesziele ' + done + '/' + s.goals.length + (done < s.goals.length ? ' ›' : ' ✓') + '</em>';
+}
+function p201Big(title, sub) {
+  const U = p201Ui(); U.big.innerHTML = '<div><h2>' + title + '</h2><p>' + (sub || '') + '</p></div>';
+  U.big.classList.remove('show'); void U.big.offsetWidth; U.big.classList.add('show');
+}
+function p201Panel(show) {
+  const U = p201Ui(); if (!show) { U.pn.classList.remove('show'); return; }
+  p201Day(); const s = p201S(), need = p201Need(s.lv), nCol = (s.col.match(/1/g) || []).length;
+  let h = '<div class="box"><h3>LEVEL ' + s.lv + ' · ' + p201Title(s.lv) + '</h3><small>' + p201Fmt(s.xp) + ' / ' + p201Fmt(need) + ' XP bis Level ' + (s.lv + 1) + ' (Belohnung ' + p201Fmt(p201LvCash(s.lv + 1)) + ' €)</small>';
+  h += '<h4>TAGESZIELE (je ' + p201Fmt(P201.GOAL_CASH) + ' € + ' + P201.GOAL_XP + ' XP, alle drei: + ' + p201Fmt(P201.ALL_CASH) + ' €)</h4>';
+  for (const g of s.goals) { const G = P201.GOALS[g.id]; if (!G) continue; const p = Math.min(g.p, G.n), f = (v) => G.km ? (v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 }) : p201Fmt(v);
+    h += '<div class="g' + (g.done ? ' ok' : '') + '">' + (g.done ? '✓ ' : '') + G.t.replace('{n}', f(G.n)) + ' <small>(' + f(p) + ' / ' + f(G.n) + ')</small><i><s style="width:' + (p / G.n * 100).toFixed(0) + '%"></s></i></div>'; }
+  h += '<small>Neue Ziele jeden Tag um Mitternacht.</small>';
+  h += '<h4>SO GIBT ES PUNKTE</h4><small>Beim Fahren: Driften (DRIFT-Knopf oder Handbremse), knapp an Autos vorbei, über 140 km/h, Wheelies und Sprünge mit dem Motorrad. Mehrere Tricks hintereinander erhöhen den Multiplikator. Nach 3 Sekunden ohne Trick wird die Combo zu Geld und XP. Ein Unfall löscht die Combo.</small>';
+  h += '<h4>REKORDE</h4><div class="row"><span>Beste Combo</span><b>' + p201Fmt(s.best.combo) + '</b></div><div class="row"><span>Höchstes Tempo</span><b>' + p201Fmt(s.best.kmh) + ' km/h</b></div>';
+  h += '<div class="row"><span>Beinahe-Unfälle</span><b>' + p201Fmt(s.n.near) + '</b></div><div class="row"><span>Spontane Herausforderungen</span><b>' + p201Fmt(s.n.chal) + '</b></div>';
+  h += '<div class="row"><span>Sammel-Sterne ⭐</span><b>' + nCol + ' / ' + P201.NSTAR + '</b></div>';
+  const bz = P201.bz || []; let bh = '';
+  bz.forEach((b, i) => { const r = s.bz[i]; bh += '<div class="row"><span>📸 Blitzer ' + (i + 1) + ' <small>' + b.name + '</small></span><b>' + (r ? p201Fmt(r) + ' km/h ' + p201Stars(r) : '–') + '</b></div>'; });
+  if (bh) h += '<h4>BLITZER-REKORDE</h4>' + bh;
+  h += '<button type="button">WEITER SPIELEN</button></div>';
+  U.pn.innerHTML = h; U.pn.classList.add('show');
+}
+function p201Stars(k) { return k >= 200 ? '★★★' : k >= 150 ? '★★☆' : k >= 100 ? '★☆☆' : '☆☆☆'; }
+
+// --- XP, Level, Geld ---
+function p201LvCash(lv) { return Math.min(15000, 600 * lv); }
+function p201Pay(n, why) { P201.self = true; try { addMoney(n, why); } finally { P201.self = false; } }
+function p201Xp(n) {
+  n = Math.round(n); if (n <= 0) return; const s = p201S(); s.xp += n;
+  while (s.xp >= p201Need(s.lv)) { s.xp -= p201Need(s.lv); s.lv++; const c = p201LvCash(s.lv);
+    p201Pay(c, 'Level ' + s.lv); p201Big('LEVEL ' + s.lv + '!', p201Title(s.lv) + ' · Belohnung ' + p201Fmt(c) + ' €'); p201Tone([523, 659, 784, 1046], 0.16, 'triangle', 0.14); }
+  writeSave(); p201LvUi();
+}
+function p201Earn(n, why) {   // Haken in addMoney: Geld aus Auftraegen/Jobs gibt XP und zaehlt fuers Tagesziel
+  if (P201.self || !SAVE.data) return;
+  const w = String(why || '');
+  if (/verkauf|Tresor|Abgehoben|Bargeld|Konto|Überweis|Auktion|Miete|Einnahme/i.test(w)) return;   // nur echte Auftraege, kein Hin- und Herschieben
+  p201Goal('earn', n); p201Xp(Math.min(400, n / 8));
+}
+
+// --- Tagesziele ---
+function p201DayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function p201Day() {
+  const s = p201S(), k = p201DayKey(); if (s.day === k && s.goals.length) return;
+  s.day = k; s.goals = []; let h = 0; for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  const r = rng(h ^ 0x201), ids = Object.keys(P201.GOALS).filter(id => !(id === 'star' && (s.col.match(/1/g) || []).length > P201.NSTAR - 2));
+  while (s.goals.length < 3 && ids.length) { const id = ids.splice(Math.floor(r() * ids.length), 1)[0]; s.goals.push({ id, p: 0, done: false }); }
+  writeSave(); p201LvUi();
+}
+function p201Goal(id, n, setMax) {
+  const s = p201S(); if (s.day !== p201DayKey()) p201Day();
+  for (const g of s.goals) { if (g.id !== id || g.done) continue; const G = P201.GOALS[id];
+    g.p = setMax || G.max ? Math.max(g.p, n) : g.p + n;
+    if (g.p >= G.n) { g.done = true; p201Pay(P201.GOAL_CASH, 'Tagesziel'); p201Xp(P201.GOAL_XP);
+      const all = s.goals.every(q => q.done);
+      if (all) { p201Pay(P201.ALL_CASH, 'Alle Tagesziele'); p201Big('ALLE TAGESZIELE!', 'Bonus ' + p201Fmt(P201.ALL_CASH) + ' € · morgen gibt es neue'); }
+      else p201Big('TAGESZIEL GESCHAFFT', G.t.replace('{n}', G.km ? (G.n / 1000).toLocaleString('de-DE') : p201Fmt(G.n)) + ' · + ' + p201Fmt(P201.GOAL_CASH) + ' €');
+      p201Tone([659, 880, 1175], 0.14, 'triangle', 0.13); }
+    P201.dirty = true;
+  }
+}
+
+// --- Combo ---
+function p201Trick(kind, label, pts) {   // pts dazu, kind zaehlt fuer den Multiplikator
+  const C = P201.cb, now = P201.t;
+  if (C.pts <= 0) { C.kinds.clear(); C.mult = 1; C.tricks.length = 0; }
+  if (!C.kinds.has(kind) || now - C.last > 1.2) { if (C.pts > 0) C.mult = Math.min(8, C.mult + 1); C.kinds.add(kind); if (C.tricks[C.tricks.length - 1] !== label) { C.tricks.push(label); if (C.tricks.length > 3) C.tricks.shift(); } }
+  C.pts += pts; C.last = now; C.label = label; C.state = '';
+}
+function p201Bank() {
+  const C = P201.cb, tot = Math.round(C.pts * C.mult); C.pts = 0; if (tot < 50) { C.state = ''; return; }
+  const s = p201S(); s.n.combos++; if (tot > s.best.combo) { s.best.combo = tot; }
+  p201Pay(Math.round(tot / 10), 'Fahr-Combo'); p201Xp(tot / 8); p201Goal('combo', tot, true);
+  C.state = 'bank'; C.show = tot; C.stateT = P201.t; p201Tone([784, 1046], 0.1, 'square', 0.06);
+}
+function p201Hit(vn, x, z) {   // Haken in onImpact/crashNpc: Beruehrung merken, harter Aufprall loescht die Combo
+  if (!P201.on || onFoot) return; if (x !== undefined && Math.hypot(x - st.x, z - st.z) > 6) return;
+  P201.crashT = P201.t; if (vn > 4.5 && P201.cb.pts > 0) p201Crash();
+}
+function p201Crash() {
+  const C = P201.cb; P201.crashT = P201.t; if (C.pts * C.mult < 50) { C.pts = 0; return; }
+  C.state = 'lost'; C.show = Math.round(C.pts * C.mult); C.stateT = P201.t; C.pts = 0; p201Tone([300, 180], 0.18, 'sawtooth', 0.07);
+}
+function p201CbUi() {
+  const U = P201.ui, C = P201.cb; if (!U) return; let h = '', cls = '';
+  if (C.pts > 0) { const left = Math.max(0, 1 - (P201.t - C.last) / 3);
+    h = '<div><span class="pt">' + p201Fmt(C.pts) + '</span>' + (C.mult > 1 ? '<span class="mu">×' + C.mult + '</span>' : '') + '</div><div class="tr">' + C.tricks.join(' + ') + '</div><div class="bar"><s style="width:' + (left * 100).toFixed(0) + '%"></s></div>'; cls = 'show'; }
+  else if (C.state && P201.t - C.stateT < 2) { h = '<div><span class="pt">' + (C.state === 'bank' ? '+' + p201Fmt(C.show) : p201Fmt(C.show)) + '</span></div><div class="tr">' + (C.state === 'bank' ? 'COMBO GESICHERT · + ' + p201Fmt(Math.round(C.show / 10)) + ' €' : 'UNFALL · COMBO VERLOREN') + '</div>'; cls = 'show ' + C.state; }
+  if (U.cb.dataset.h !== h) { U.cb.innerHTML = h; U.cb.dataset.h = h; }
+  if (U.cb.className !== cls) U.cb.className = cls;
+}
+
+// --- Fahren auswerten ---
+function p201Drive(dt) {
+  const C = P201.cb, v = Math.hypot(st.vLong, st.vLat), kmh = v * 3.6, s = p201S();
+  // Rekorde + Tagesziele
+  if (kmh > s.best.kmh + 1) { s.best.kmh = Math.round(kmh); P201.dirty = true; }
+  if (kmh > 100) p201Goal('kmh', Math.round(kmh), true);
+  P201.dist = (P201.dist || 0) + v * dt; if (P201.dist > 50) { p201Goal('dist', P201.dist); P201.dist = 0; }
+  // Drift: Winkel zwischen Fahrtrichtung und Blickrichtung
+  const ang = Math.atan2(Math.abs(st.vLat), Math.abs(st.vLong));
+  if (v > 8 && ang > 0.22 && !st.reverse) { const p = dt * v * Math.min(1.2, ang) * 70; p201Trick('drift', 'DRIFT', p); P201.drPts = (P201.drPts || 0) + p; if (P201.ev && P201.ev.k === 'drift') P201.ev.v += p; }
+  if (P201.drPts > 100) { p201Goal('drift', P201.drPts); P201.drPts = 0; }
+  // Vollgas
+  if (kmh > 140) p201Trick('speed', 'VOLLGAS', dt * (kmh - 140) * 4);
+  if (P201.ev && P201.ev.k === 'speed' && kmh > 110) P201.ev.v += dt;
+  // Motorrad: Wheelie, Sprung
+  if (typeof MOTO !== 'undefined' && CAR_INFO[curCar] && CAR_INFO[curCar].bike) {
+    if (MOTO.wh > 0.08) p201Trick('wheelie', 'WHEELIE', dt * 160);
+    if (MOTO.air) { P201.airT += dt; p201Trick('air', 'SPRUNG', dt * 450); } else if (P201.airT > 0) { if (P201.airT > 0.6) toast('Sprung ' + P201.airT.toFixed(1) + ' s'); P201.airT = 0; }
+  }
+  // Beinahe-Unfall: schnell (ueber 55 km/h) an einem Auto vorbei, ohne es zu beruehren
+  if (kmh > 55 && city) {
+    for (const list of [city.traffic.cars, city.policeCars.cops]) for (const c of list) {
+      if (c.active === false || c.wreck) continue; const dx = c.x - st.x, dz = c.z - st.z; if (Math.abs(dx) > 9 || Math.abs(dz) > 9) { if (c.p201) c.p201 = null; continue; }
+      const d = Math.hypot(dx, dz);
+      if (d < 3.6) { if (!c.p201) c.p201 = { min: d, t: P201.t, cop: list !== city.traffic.cars }; else c.p201.min = Math.min(c.p201.min, d); }
+      else if (c.p201 && d > 6.5) { const q = c.p201; c.p201 = null;
+        if (q.min > 1.7 && P201.crashT < q.t - 0.05) { p201Trick('n' + P201.t.toFixed(2), q.cop ? 'KNAPP AN DER POLIZEI' : 'BEINAHE-UNFALL', q.cop ? 500 : 300); s.n.near++; p201Goal('near', 1);
+          if (P201.ev && P201.ev.k === 'near') P201.ev.v++; p201Tone([1200], 0.07, 'square', 0.05); } }
+    }
+  } else if (city) for (const c of city.traffic.cars) c.p201 = null;
+  if (C.pts > 0 && P201.t - C.last > 3) p201Bank();
+}
+
+// --- Blitzer ---
+function p201BuildBz() {
+  if (!TR.samp) trPrep(); const out = [], names = ['Allee', 'Ring', 'Hauptstraße', 'Hafenweg', 'Parkstraße', 'Landstraße Nord', 'Landstraße Ost', 'Landstraße Süd', 'Landstraße West', 'Uferstraße'];
+  const E = TR.edges.filter(e => e.s1 - e.s0 > 70).sort((a, b) => (b.s1 - b.s0) - (a.s1 - a.s0));
+  for (const wantCity of [true, false]) { let n = 0;
+    for (const e of E) { if (!!e.C.city !== wantCity || n >= 5) continue; const s = (e.s0 + e.s1) / 2, p = plAt(e.pts, e.cum, s);
+      if (out.some(o => Math.hypot(o.x - p[0], o.z - p[1]) < 260)) continue;
+      const side = trLane(e, 1, s, e.hw + 1.3); out.push({ x: p[0], z: p[1], R: Math.max(6, e.hw + 2), px: side[0], pz: side[1], yaw: Math.atan2(p[2], p[3]), name: names[out.length] || '', cd: 0 }); n++; } }
+  const poleM = new THREE.MeshLambertMaterial({ color: srgb('#6c7380') }), boxM = new THREE.MeshLambertMaterial({ color: srgb('#e9edf2') }), lensM = new THREE.MeshBasicMaterial({ color: srgb('#ff3b2f') });
+  const pg = new THREE.CylinderGeometry(0.09, 0.11, 3.2, 8), bg = new THREE.BoxGeometry(0.5, 0.6, 0.55), lg = new THREE.CircleGeometry(0.12, 12);
+  for (const b of out) { const g = new THREE.Group(); const y = groundAt(b.px, b.pz);
+    const pole = new THREE.Mesh(pg, poleM); pole.position.y = 1.6; g.add(pole); const box = new THREE.Mesh(bg, boxM); box.position.y = 3.3; g.add(box);
+    const lens = new THREE.Mesh(lg, lensM); lens.position.set(0, 3.3, 0.28); g.add(lens); g.position.set(b.px, y, b.pz); g.rotation.y = b.yaw + Math.PI * 0.75; b.lens = lens; b.g = g; city.group.add(g); }
+  P201.bz = out;
+}
+function p201Blitz(dt) {
+  const px = st.x, pz = st.z, ox = P201.prevX, oz = P201.prevZ, kmh = Math.hypot(st.vLong, st.vLat) * 3.6, s = p201S();
+  for (let i = 0; i < P201.bz.length; i++) { const b = P201.bz[i]; if (b.cd > 0) { b.cd -= dt; continue; }
+    let d = Math.hypot(px - b.x, pz - b.z);
+    if (ox !== null) { const ax = px - ox, az = pz - oz, L2 = ax * ax + az * az; if (L2 > 0.01 && L2 < 900) { const t = Math.max(0, Math.min(1, ((b.x - ox) * ax + (b.z - oz) * az) / L2)); d = Math.min(d, Math.hypot(ox + ax * t - b.x, oz + az * t - b.z)); } }
+    if (d > b.R || kmh < 40) continue;
+    b.cd = 6; const k = Math.round(kmh), old = s.bz[i] || 0;
+    const U = p201Ui(); U.flash.style.transition = 'none'; U.flash.style.opacity = '0.55'; void U.flash.offsetWidth; U.flash.style.transition = 'opacity .45s'; U.flash.style.opacity = '0';
+    if (typeof noiseHit === 'function' && audio && soundOn) try { noiseHit(audio.ctx.currentTime, 'highpass', 3000, 1, 0.25, 0.05); } catch (e) {}
+    if (k > old) { s.bz[i] = k; const xp = Math.max(20, k - 60); p201Xp(xp); p201Trick('blitz', 'BLITZER', k * 4);
+      toast('📸 BLITZER ' + k + ' km/h ' + p201Stars(k) + (old ? ' · Rekord! (vorher ' + old + ')' : ' · erster Rekord') + ' · + ' + xp + ' XP'); }
+    else toast('📸 Blitzer ' + k + ' km/h ' + p201Stars(k) + ' · Rekord: ' + old + ' km/h');
+    if (k >= 120) p201Goal('blitz', 1);
+    P201.dirty = true;
+  }
+}
+
+// --- Sammel-Sterne ---
+function p201BuildCol() {
+  if (!TR.samp) trPrep(); const r = rng(5201), out = [], CE = TR.edges.filter(e => e.C.city && e.s1 - e.s0 > 30), LE = TR.edges.filter(e => !e.C.city && e.s1 - e.s0 > 30);
+  for (let tries = 0; out.length < P201.NSTAR && tries < 4000; tries++) {
+    const land = out.length >= 20, E = land ? LE : CE; if (!E.length) break; const e = E[Math.floor(r() * E.length)], s = e.s0 + 10 + r() * (e.s1 - e.s0 - 20), side = r() < 0.5 ? -1 : 1;
+    const L = trLane(e, side, s, e.hw + (land ? 2.5 : 2.2)); if (out.some(o => Math.hypot(o.x - L[0], o.z - L[1]) < (land ? 120 : 70))) continue;
+    out.push({ x: L[0], z: L[1], y: groundAt(L[0], L[1]) + 1.1 });
+  }
+  const m = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshStandardMaterial({ color: srgb('#ffcc33'), emissive: srgb('#ff9d00'), emissiveIntensity: 0.9, metalness: 0.6, roughness: 0.3 }), out.length);
+  m.frustumCulled = false; city.group.add(m); P201.col = out; P201.colMesh = m;
+}
+const _p201M = new THREE.Matrix4(), _p201Q = new THREE.Quaternion(), _p201V = new THREE.Vector3(), _p201S = new THREE.Vector3(1, 1, 1), _p201Z = new THREE.Matrix4().makeScale(0, 0, 0), _p201Y = new THREE.Vector3(0, 1, 0);
+function p201Col(dt) {
+  const s = p201S(), px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z, m = P201.colMesh; let near = 0;
+  for (let i = 0; i < P201.col.length; i++) { const c = P201.col[i];
+    if (s.col[i] === '1') { m.setMatrixAt(i, _p201Z); continue; }
+    const d = Math.hypot(px - c.x, pz - c.z);
+    if (d < (onFoot ? 1.8 : 3.2)) { s.col = s.col.padEnd(P201.col.length, '0'); s.col = s.col.slice(0, i) + '1' + s.col.slice(i + 1); const n = (s.col.match(/1/g) || []).length;
+      p201Pay(250, 'Sammel-Stern'); p201Xp(100); p201Goal('star', 1); p201Tone([988, 1319, 1568], 0.1, 'triangle', 0.12);
+      if (n >= P201.NSTAR) { p201Pay(25000, 'Alle Sammel-Sterne'); p201Big('ALLE ' + P201.NSTAR + ' STERNE!', 'Bonus 25.000 €'); } else p201Big('⭐ STERN ' + n + ' / ' + P201.NSTAR, '+ 250 € · + 100 XP');
+      m.setMatrixAt(i, _p201Z); P201.dirty = true; continue; }
+    if (d < 160) near++;
+    _p201Q.setFromAxisAngle(_p201Y, P201.t * 2 + i); _p201V.set(c.x, c.y + Math.sin(P201.t * 2.4 + i) * 0.15, c.z); m.setMatrixAt(i, _p201M.compose(_p201V, _p201Q, _p201S));
+  }
+  m.instanceMatrix.needsUpdate = true;
+  if (near && P201.t > (P201.hintT || 0)) { P201.hintT = P201.t + 90; toast('⭐ Hier in der Nähe glänzt etwas ...'); }
+}
+
+// --- Spontane Herausforderungen ---
+function p201EvStart() {
+  const can = !onFoot, r = Math.random(), kinds = can ? ['case', 'case', 'drift', 'speed', 'near'] : ['case'], k = kinds[Math.floor(r * kinds.length)];
+  const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z;
+  if (k === 'case') {
+    let best = null; for (let i = 0; i < 40; i++) { const q = randRoadPoint(Math.random), d = Math.hypot(q.x - px, q.z - pz); if (d > 220 && d < 650 && (!best || Math.abs(d - 420) < Math.abs(best.d - 420))) best = { x: q.x, z: q.z, d }; }
+    if (!best) return; const T = Math.round(45 + best.d / 9), cash = 1000 + Math.round(best.d * 3 / 100) * 100;
+    P201.ev = { k, x: best.x, z: best.z, T, t: T, cash, txt: '💼 Geldkoffer' };
+    if (!P201.beacon) P201.beacon = makeBeacon('#ffc400'); P201.beacon.position.set(best.x, groundAt(best.x, best.z), best.z); P201.beacon.visible = true;
+    p201Big('💼 GELDKOFFER!', 'Ein Geldtransporter hat einen Koffer verloren. Hol ihn dir in ' + T + ' s (gelber Strahl, Karte)');
+  } else if (k === 'drift') { P201.ev = { k, T: 40, t: 40, v: 0, n: 2500, cash: 1200, txt: '🔥 Drift-Herausforderung' }; p201Big('🔥 DRIFT-HERAUSFORDERUNG', '2.500 Drift-Punkte in 40 Sekunden'); }
+  else if (k === 'speed') { P201.ev = { k, T: 50, t: 50, v: 0, n: 20, cash: 1000, txt: '⚡ Tempo-Herausforderung' }; p201Big('⚡ TEMPO-HERAUSFORDERUNG', '20 Sekunden über 110 km/h (in 50 s)'); }
+  else { P201.ev = { k, T: 45, t: 45, v: 0, n: 3, cash: 1200, txt: '😬 Knapp vorbei' }; p201Big('😬 KNAPP VORBEI', '3 Beinahe-Unfälle in 45 Sekunden'); }
+  p201Tone([660, 660, 990], 0.12, 'square', 0.07);
+}
+function p201EvEnd(ok) {
+  const E = P201.ev; P201.ev = null; if (P201.beacon) P201.beacon.visible = false; P201.evNext = P201.t + 240 + Math.random() * 180;
+  if (ok) { const s = p201S(); s.n.chal++; p201Pay(E.cash, 'Herausforderung'); p201Xp(250); p201Goal('chal', 1); p201Big('GESCHAFFT!', '+ ' + p201Fmt(E.cash) + ' € · + 250 XP'); p201Tone([784, 988, 1175, 1568], 0.12, 'triangle', 0.13); }
+  else toast(E.txt + ': Zeit abgelaufen');
+}
+function p201Ev(dt) {
+  const U = P201.ui;
+  if (!P201.ev) { if (U.ev.classList.contains('show')) U.ev.classList.remove('show');
+    if (!P201.evNext) P201.evNext = P201.t + 150;
+    if (P201.t > P201.evNext) { if (msnBusy() || WANTED.heat > 0 || PLUNGE.on) P201.evNext = P201.t + 30; else p201EvStart(); }
+    return; }
+  const E = P201.ev; E.t -= dt; const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z; let info = '';
+  if (E.k === 'case') { const d = Math.hypot(px - E.x, pz - E.z); info = Math.round(d) + ' m'; if (d < (onFoot ? 2.5 : 5)) return p201EvEnd(true); if (P201.beacon) P201.beacon.userData.ring.rotation.z = P201.t * 2; }
+  else if (E.k === 'drift') info = p201Fmt(Math.min(E.v, E.n)) + ' / ' + p201Fmt(E.n);
+  else if (E.k === 'speed') info = Math.min(E.v, E.n).toFixed(1) + ' / ' + E.n + ' s';
+  else info = E.v + ' / ' + E.n;
+  if (E.k !== 'case' && E.v >= E.n) return p201EvEnd(true);
+  if (E.t <= 0) return p201EvEnd(false);
+  const h = E.txt + ' · ' + info + ' · ' + Math.ceil(E.t) + ' s'; if (U.ev.textContent !== h) U.ev.textContent = h; if (!U.ev.classList.contains('show')) U.ev.classList.add('show');
+}
+
+// --- Karten-Symbole (grosse Karte + Minikarte, ueber msnDraw) ---
+function p201Draw(g, px, r) {
+  if (!P201.on || !P201.bz || mapId !== 'city') return;
+  for (const b of P201.bz) { const [a, c] = px(b.x, b.z); g.fillStyle = '#2b3240'; g.beginPath(); g.arc(a, c, r * 0.62, 0, 7); g.fill(); g.font = Math.round(r * 0.8) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('📸', a, c + r * 0.05); }
+  if (P201.col) { const s = p201S(), qx = onFoot ? W.x : st.x, qz = onFoot ? W.z : st.z;
+    for (let i = 0; i < P201.col.length; i++) { const c = P201.col[i]; if (s.col[i] === '1' || Math.hypot(c.x - qx, c.z - qz) > 160) continue; const [a, b] = px(c.x, c.z);
+      g.globalAlpha = 0.6 + 0.4 * Math.sin(P201.t * 5); g.font = Math.round(r * 0.9) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('⭐', a, b); g.globalAlpha = 1; } }
+  if (P201.ev && P201.ev.k === 'case') { const [a, b] = px(P201.ev.x, P201.ev.z); g.fillStyle = '#ffc400'; g.strokeStyle = '#141414'; g.lineWidth = r * 0.18; g.beginPath(); g.arc(a, b, r, 0, 7); g.fill(); g.stroke();
+    g.font = Math.round(r * 1.1) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('💼', a, b + r * 0.06); }
+}
+function p201Escape() { if (!P201.on) return; try { p201Xp(150); p201Trick('flucht', 'ENTKOMMEN', 800); } catch (e) {} }
+
+// --- Takt (jedes Bild, nach p198Tick) ---
+function p201Tick(dt) {
+  if (!P201.on || mapId !== 'city' || !city || !SAVE.data) return;
+  try {
+    p201Ui(); dt = Math.min(dt, 0.1); const run = isRunning(); if (!run) return;
+    P201.t += dt; if (!P201.bz) { p201Day(); p201BuildBz(); p201BuildCol(); }
+    if (!onFoot) p201Drive(dt);
+    else { P201.vPrev = 0; if (P201.cb.pts > 0) p201Bank(); const wv = W.speed || 0; if (wv > 0.5 && wv < 12) { P201.wd = (P201.wd || 0) + wv * dt; if (P201.wd > 25) { p201Goal('walk', P201.wd); P201.wd = 0; } } }
+    if (!onFoot) p201Blitz(dt);
+    P201.prevX = onFoot ? null : st.x; P201.prevZ = onFoot ? null : st.z;
+    p201Col(dt); p201Ev(dt); p201CbUi();
+    if (P201.dirty && P201.t > (P201.saveT || 0)) { P201.dirty = false; P201.saveT = P201.t + 2; writeSave(); p201LvUi(); }
+  } catch (e) { P201.on = false; P201.err = String(e && e.stack || e); console.error('p201 aus:', e); }
 }
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
@@ -4754,6 +5093,7 @@ function msnIcon(g, a, b, r, ico, done, col) {
   if (done) { g.fillStyle = '#2ee06a'; g.beginPath(); g.arc(a + r * 0.8, b - r * 0.8, r * 0.42, 0, 7); g.fill(); g.fillStyle = '#0b2a14'; g.font = '800 ' + Math.round(r * 0.6) + 'px Arial'; g.fillText('✓', a + r * 0.8, b - r * 0.76); }
 }
 function msnDraw(g, px, r) {
+  try { p201Draw(g, px, r); } catch (e) {}   // p201 Blitzer, Sterne, Geldkoffer
   if (!MSN.ready) return;
   const S = msnSave();
   if (MSN.cur) {   // aktuelles Ziel (Kontrollpunkt/Boje) pulsierend
@@ -12438,6 +12778,7 @@ function dentWreck(w, wx, wy, wz, nx, nz, sev) {   // Delle: Punkte um die Aufpr
 }
 // Stoss vom Spieler-Auto auf ein NPC-Auto (Verkehr oder geparkt). n = Richtung vom Spieler zum NPC.
 function crashNpc(src, c, k, nx, nz, vn, px, pz) {
+  try { p201Hit(vn, px, pz); } catch (e) {}   // p201
   const w = c.wreck || makeWreck(src, c, k);
   if (st.time - w.lastHit < 0.15) return; w.lastHit = st.time;
   const m1 = P.mass, m2 = w.mass, J = vn * 1.25 * m1 * m2 / (m1 + m2), dv = J / m2;
@@ -12749,7 +13090,7 @@ function updatePolice(dt, running) {
       if (WANTED.lostT > (outC ? 20 + stars * 4 : 7 + stars * 2.5)) {
         WANTED.heat = 0; WANTED.lostT = 0; WANTED.bustT = 0; WANTED.bank = null;
         for (const c of cops) if (c.active) { c.leave = true; c.life = 0; }
-        toast('Entkommen!');
+        toast('Entkommen!'); p201Escape();
       }
       let near = st.time - OFF.nearT < 0.25;   // Beamter zu Fuss direkt neben dir
       // Zu Fuss nimmt dich nur ein Beamter fest, der direkt bei dir ist (ein Streifenwagen in der Naehe reicht nicht).
@@ -13625,6 +13966,7 @@ function hitWall(nx, nz, pen, ox, oz, soft) {
 }
 let lastImpact = 0;
 function onImpact(vn, ox, oz, nx, nz) {
+  try { p201Hit(vn); } catch (e) {}   // p201
   if (vn > 2) rumble(Math.min(1, vn / 25), Math.min(1, vn / 12), Math.min(600, 120 + vn * 18));
   susp.shake += Math.min(1.2, vn * 0.08); susp.vy += Math.min(1.5, vn * 0.06);
   const cx = st.x + ox, cz = st.z + oz, y = susp.carY + 0.5;
@@ -15228,6 +15570,7 @@ const moneyEl = document.getElementById('money'), moneyFx = document.getElementB
 const fmtEuro = (n) => Math.round(n).toLocaleString('de-DE') + ' €';
 function addMoney(n, why) {
   n = Math.round(n); if (!n) return;
+  if (n > 0) try { p201Earn(n, why); } catch (e) {}   // p201: XP fuer Auftraege
   MONEY.v = Math.max(0, MONEY.v + n); saveBook(n, why, MONEY.v);
   moneyFx.textContent = (n > 0 ? '+' : '−') + fmtEuro(Math.abs(n)) + (why ? ' · ' + why : '');
   moneyFx.className = n > 0 ? 'plus' : 'minus'; void moneyFx.offsetWidth; moneyFx.classList.add('show');
@@ -18394,7 +18737,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -18551,6 +18894,7 @@ function frameBody(now) {
   if (tab) { scene.fog.near = fn * 0.6; scene.fog.far = ff * 0.65; const cf = ff * 0.65 + 30; if (Math.abs(camera.far - cf) > 1) { camera.far = cf; camera.updateProjectionMatrix(); } }
   else if (camera.far !== 1500) { camera.far = 1500; camera.updateProjectionMatrix(); }
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
+  try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
   p200Render();   // p200 Luftdunst (ruft p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
