@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.92 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.93 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -2940,7 +2940,7 @@ function updateHome(dt) {
   } else if (L.state === 'opening') { L.t += dt; if (L.t > 0.9) { L.state = 'open'; L.t = 0; if (L.queue !== null) { const q = L.queue; L.queue = null; liftRequest(q); } } }
   else if (L.state === 'open') { L.t += dt; if (L.t > 6 && !inCab) { L.state = 'closing'; L.target = L.at; L.t = 0; } }
   HOME.cab.position.y = L.y;
-  if (inCab) { W.y = L.y + 0.08; W.air = false; }   // mitfahren
+  if (inCab) { W.y = L.y + 0.08; W.air = false; if (L.state === 'moving') P199.lf = 3; }   // mitfahren
 }
 function playDing() { if (!audio || !soundOn) return; try { const c = audio.ctx, t = c.currentTime; for (const [f, d] of [[880, 0], [660, 0.18]]) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.06, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5); o.connect(g); g.connect(audio.master); o.start(t + d); o.stop(t + d + 0.55); } } catch (e) {} }
 function homeLabel() {
@@ -3716,7 +3716,7 @@ function towerTick(dt) {
   if (inCab || (onFoot && inShaft && C.state === 'moving' && Math.abs(W.y - TW.y - C.y) < 3)) {   // mitfahren, in der Kabine bleiben
     const lx = clx, lz = clz;
     if (C.state === 'moving' && (lx < -9.7 || lx > -8.8 || lz < 10.3 || lz > 11.55)) { const p = twPt(Math.max(-9.7, Math.min(-8.8, lx)), Math.max(10.3, Math.min(11.55, lz))); W.x = p[0]; W.z = p[1]; }
-    if (C.state === 'moving' || inCab) { W.y = TW.y + C.y; W.air = false; W.vy = 0; }
+    if (C.state === 'moving' || inCab) { W.y = TW.y + C.y; W.air = false; W.vy = 0; if (C.state === 'moving') P199.lf = 3; }
   }
   TW.gates.forEach((g, i) => { g.off = C.at === i && (C.state === 'open' || C.state === 'opening'); });
   TW.doors.forEach((dr, i) => { const want = C.at === i && (C.state === 'open' || (C.state === 'opening' && C.t > 0.1)) ? 1 : 0; dr.a += (want - dr.a) * Math.min(1, dt * 5);
@@ -5573,7 +5573,7 @@ function p170Pose(rig) {
   if (SWIM.climb) { p170ClimbPose(B); return; }
   if (W.swim) { p170SwimPose(B); return; }
   const gun = isGun() && onFoot;
-  if (W.air && !W.ride) { p170JumpPose(B, gun); return; }
+  if (W.air && !W.ride) { const k9 = P199.on && rig.g6 && rig.g6.w > 0.5 ? Math.max(0, Math.min(1, (-(W.vy || 0) - 5) / 2)) : 1; if (k9 > 0.01) p170JumpPose(B, gun, k9); return; }
   if (W.punchT > 0 || W.ride) return;
   // Laufen/Stehen: Oberkoerper nach vorn, Kopf in Blickrichtung, Atmen
   const k6 = 1 - (rig.g6 ? rig.g6.w : 0);
@@ -5585,9 +5585,9 @@ function p170Basis() { _pL.set(1, 0, 0).applyQuaternion(walker.quaternion); _pU.
 function p170Limb(B, side, up, low, dirU, dirL, w) {   // side 'L'/'R' im Modell; dirU/dirL Weltrichtungen
   aimB(B[up + side], B[low + side], dirU, w); if (dirL) aimB(B[low + side], B[(low === 'LowerArm' ? 'Hand' : 'Foot') + side], dirL, w);
 }
-function p170JumpPose(B, gun) {
+function p170JumpPose(B, gun, k9) {
   const vy = W.vy || 0, U = _pU, F = _pF, L = _pL, up = vy > 0.5;
-  const w = Math.min(1, 0.55 + Math.abs(vy) * 0.08);
+  const w = Math.min(1, 0.55 + Math.abs(vy) * 0.08) * (k9 === undefined ? 1 : k9);
   const lead = Math.sin(W.phase || 0) >= 0 ? 1 : -1;   // welches Bein vorn
   for (const sm of [1, -1]) {
     const s = sm * B.sL > 0 ? 'L' : 'R', isLead = sm === lead;
@@ -8506,6 +8506,278 @@ function p191Solve(rig, dt) {   // Becken so weit senken, dass die Beine ihre Zi
   low = Math.min(low, 0.25 * LG.L); const c = dt > 0 ? P191.K.lr * dt / rig.hs : 9, l0 = LG.l91 || 0; LG.l91 = low = l0 + Math.max(-c, Math.min(c, low - l0));   // nicht schneller als K.lr
   hp.y -= low;
   p186Solve(rig);
+}
+// ---- web/p199-life.js (p199) ----
+// ===========================================================================
+// p199: Figuren lebendiger. heroRetarget ruft p199Loco (sonst p191Loco, sonst p186Loco); wirft p199Loco je einen Fehler, schaltet P199.on = false
+//   und das Spiel laeuft mit p191Loco weiter (P199.err = Text). Von Hand: __apexDebug.P199.on = false.
+//   p199Loco = p191Loco (Text daraus erzeugt, patches/p199-mk.py) mit vier Ergaenzungen:
+//   1. Boden unter den Fuessen: jeder Standfuss merkt sich beim Aufsetzen die Bodenhoehe an seinem Platz (groundAt), der Schwungfuss geht von der
+//      Abhebe- zur Landehoehe (Stufe hoch: frueh anheben, Stufe runter: spaet absenken), der Fuss legt sich an die Schraege (zwei Messpunkte beim Aufsetzen,
+//      an Stufenkanten bleibt er flach). Die Koerperhoehe folgt weich gefedert dem Mittel der beiden Fuesse statt hart der Figur-Hoehe: an Bordsteinen und
+//      Treppen huepft die Figur nicht mehr in einem Bild, sie steigt mit den Fuessen. Messung vorher: quer am Hang ein Fuss 6 cm ueber, der andere 5 cm im Boden.
+//      Spielfigur: immer wenn sie laut Spiel am Boden steht. Passanten auf dem Rundweg (per.ter9, in der Passanten-Schleife gesetzt): naeher als K.gd an der Kamera;
+//      sie stehen fest auf Bordsteinhoehe, auch wo der Boden anders ist. Alle anderen (Polizisten, Verkaeufer ...): nur wenn ihre Hoehe zum Boden passt.
+//      Kosten: Spielfigur etwa 2 Abfragen je Bild, andere etwa 2 je Schritt (groundAt gemessen 2-3 Mikrosekunden am PC).
+//   2. Sprung: in der Luft fuehrt das Gangmodell selbst (w = 1) statt des Sprung-Clips: fuehrendes Bein vorn mit hohem Knie, das andere erst gestreckt,
+//      dann angezogen, vor der Landung beide nach unten; Arme gegengleich, im Scheitel etwas nach aussen; aus dem Stand beide Beine angezogen.
+//      Bei der Landung stehen die Fuesse dort, wo sie aufkommen (Schritt-Uhr passend gestellt); das Abfedern macht weiter heroCrouch (ANIM.land).
+//   3. Blick der Spielfigur: Kopf und etwas Brust folgen der Kamera seitlich (war seit p186 verloren gegangen) und jetzt auch nach oben/unten.
+//   4. Kurvenlage: beim Laufen lehnt sich die Figur in die Kurve (Becken, Brust, Becken wandert nach innen), Kopf bleibt fast gerade.
+// ===========================================================================
+const P199 = { on: true, err: '', ps: -1, lf: 0, K: {   // ps: in diesem Bild gerechnete Spielzeit (s), von frameBody gesetzt; lf: Bilder, in denen die Spielfigur noch als "faehrt im Aufzug mit" gilt (von updateHome / towerTick gesetzt)
+  gmax: 0.45,            // m: groesserer Hoehenunterschied zwischen Fuss und Figur gilt als Kante oder Wand, nicht als Boden
+  vg0: 2.9, vg1: 3.6,    // m/s: hebt oder senkt sich der Boden unter der Figur schneller (Sprint auf einer Treppe), passen sich die Fuesse nicht an (vg1: ab da aus, vg0: ab da wieder an)
+  s0: 0.8, s1: 1.6,      // m/s Hoehe durch Stufen: ab s0 zaehlt es als Treppe, ab s1 ganz (eine einzelne Bordsteinkante bleibt darunter)
+  sc: 0.5,               // Treppe: Trittfolge um diesen Anteil schneller (kuerzere Schritte, 2 statt 3 Stufen je Schritt)
+  rt: 0.05, rw: 0.165,   // Mittellinie der Stufen: Glaettung (s) und halbe Breite des Messfensters (m)
+  st: 0.26,              // m: bis zu dieser Stufenhoehe unter den Zehen steht der Vorfuss auf der oberen Stufe
+  gs: 11, gk: 10,        // 1/s, 1/m: so schnell folgt die Koerperhoehe dem Mittel der beiden Fuesse (gs + gk * Tempo der Hoehe, hoechstens 40)
+  gd: 30,                // m: weiter weg von der Kamera wird der Boden nicht abgetastet (ausser Spielfigur)
+  sl: 0.2, sw: 0.1,      // m: Abstand der Messpunkte fuer die Fussneigung (nach vorn, zur Seite)
+  sb: 0.12,              // m: Ballen vor dem Knoechel (Stufenregel im Stand)
+  sm: 0.45, se: 0.11,    // rad: staerkste Fussneigung; m: groesserer Unterschied am Messpunkt ist eine Stufenkante -> Fuss bleibt flach
+  sr: 12,                // 1/s: Fussneigung stellt sich ein
+  bk: 0.026, bm: 0.24, br: 6,         // Kurvenlage: rad je (m/s mal rad/s), Grenze, 1/s
+  ly: 0.75, lp: 0.55, lm: 1.1, lr: 5, // Blick: Anteil der Kamera-Drehung seitlich / hoch-runter, Grenze seitlich (rad), 1/s
+  ja: 9,                 // 1/s: Wechsel in die Sprunghaltung (Arme, Oberkoerper)
+  jl: [0.30, 0.34, 0.20, 0.26, 0.16, 0.02],     // Sprung aus dem Lauf, fuehrendes Bein: Knoechel nach vorn (m) bei Absprung / Scheitel / Landung, dann Hoehe ueber der Ruhelage (m)
+  jt: [-0.42, -0.50, 0.0, 0.14, 0.34, 0.04],    // das andere Bein: erst gestreckt nach hinten, im Scheitel Unterschenkel hinten hoch, zur Landung unter den Koerper
+  ln: 0.3, lnu: 0.12, lnd: 0.05,      // Hang: Vorlage je rad Steigung, Grenze bergauf / bergab (rad)
+} };
+const _p199q = new THREE.Quaternion(), _p199e = new THREE.Euler();
+function p199Leg() { const L = p191Leg(); L.gy = 0; L.gh = 0; L.g0 = 0; L.g1 = 0; L.ga = 0; L.gb = 0; L.gc = 0; L.ge = 0; L.gq = 0; L.sp = 0; L.sr = 0; L.spT = 0; L.srT = 0; L.jx = 0; L.jz = 0; L.jy = 0; L.jh = 0; L.jq = 0; L.ld = 0; L.tf = 0; L.ax = 0; L.ay = 0; L.az = 0; L.at = -9; return L; }
+function p199Gnd(x, z, h) { const g = groundAt(x, z, h + 0.1); return typeof g === 'number' && Math.abs(g - h) <= P199.K.gmax ? g : h; }   // Boden an einem Punkt, von der Hoehe h aus gesehen (wie die Figur selbst geht); ein groesserer Sprung als gmax ist eine Kante oder Wand
+function p199Stp(x, z, h) { const g = groundAt(x, z, h + 0.1); return typeof g === 'number' && Math.abs(g - h) <= P199.K.gmax ? g : NaN; }   // wie p199Gnd, aber NaN statt h, wenn der Punkt von h aus nicht begehbar ist (NaN als h gibt wieder NaN)
+function p199Lin(L, s) { return s < 0.25 ? L.g0 + (L.ga - L.g0) * s * 4 : s < 0.5 ? L.ga + (L.gb - L.ga) * (s - 0.25) * 4 : s < 0.75 ? L.gb + (L.gc - L.gb) * (s - 0.5) * 4 : L.gc + (L.g1 - L.gc) * (s - 0.75) * 4; }
+function p199Prof(L, q) {   // Bezugshoehe der Schwungbahn bei Weganteil q: hoechster Boden im Fenster q +- 0.25 (Stufe hoch: frueh oben; Stufe runter: spaet runter; Hang: etwas mehr Hub)
+  const a = Math.max(0, q - 0.25), b = Math.min(1, q + 0.25); let m = Math.max(p199Lin(L, a), p199Lin(L, b));
+  if (a < 0.25 && b > 0.25 && L.ga > m) m = L.ga; if (a < 0.5 && b > 0.5 && L.gb > m) m = L.gb; if (a < 0.75 && b > 0.75 && L.gc > m) m = L.gc;
+  return m;
+}
+function p199Lock(L, g, M, bx, bz, ry, tOn, Q, fyw, me, href) {   // wie p191Lock, dazu Bodenhoehe und Schraege am Standpunkt (href: Hoehe, von der aus der Fuss kommt; ohne Angabe die der Figur)
+  p191Lock(L, g, M, bx, bz);
+  if (!tOn) { L.gy = ry; L.spT = 0; L.srT = 0; return; }
+  const K = P199.K; let gy = p199Gnd(L.wx, L.wz, href === undefined ? ry : href);
+  if (Math.abs(gy - ry) > 0.012) Q.ter = 6; else if (Q.ter > 0) Q.ter--;   // unebener Boden: die naechsten Schritte genauer hinsehen
+  if (me || Q.ter > 0) { const sn = Math.sin(fyw), cs = Math.cos(fyw); let gf = p199Gnd(L.wx + sn * K.sl, L.wz + cs * K.sl, gy) - gy; const gl = p199Gnd(L.wx + cs * K.sw, L.wz - sn * K.sw, gy) - gy;
+    if (gf > K.se && gf <= K.st) { if (Q.mq || p199Gnd(L.wx + sn * K.sb, L.wz + cs * K.sb, gy) - gy > K.se) { gy += gf; gf = 0; } }   // Stufe unter den Zehen (Treppe, Bordstein): der Vorfuss steht auf der oberen Stufe, die Ferse frei, statt dass die Zehen in der Stufe stecken. Im Stand nur, wenn auch der Ballen ueber der Stufe ist
+    L.spT = Math.abs(gf) > K.se ? 0 : Math.max(-K.sm, Math.min(K.sm, -Math.atan2(gf, K.sl))); L.srT = Math.abs(gl) > K.se * 0.55 ? 0 : Math.max(-K.sm, Math.min(K.sm, Math.atan2(gl, K.sw))); }
+  else { L.spT = 0; L.srT = 0; }
+  L.gy = gy;
+}
+function p199Solve(rig, dt) {   // p191Solve + p186Solve in einem. Neu: der Boden unter jedem Fuss hat eine eigene Hoehe (g.h99) und Neigung (g.n99);
+  // p186Solve drehte Fussspitze/Ferse immer auf die flache Hoehe LG.mn zurueck und nahm damit jede Anpassung an den Hang wieder weg.
+  const LG = rig.legs, hq = LG.eh.modelQ, hp = LG.hips.position; let low = 0;
+  for (const g of LG.list) { g.st6 = false; const j = _lJ.copy(g.uOff).applyQuaternion(hq).add(hp), dx = g.A.x - j.x, dz = g.A.z - j.z, Lm = (g.L1 + g.L2) * 0.998, r2 = Lm * Lm - dx * dx - dz * dz;
+    const need = r2 > 0.36 * Lm * Lm ? Math.max(0, j.y - ((g.s91 ? g.y91 : g.A.y) + Math.sqrt(r2))) : 0;
+    if (!g.s91) { g.n91 = need; if (need > low) low = need; }
+    else low = Math.max(low, g.w91 * need, g.e91 * Math.min(need, g.n91 || 0)); }
+  low = Math.min(low, 0.25 * LG.L); const c = dt > 0 ? P191.K.lr * dt / rig.hs : 9, l0 = LG.l91 || 0; LG.l91 = low = l0 + Math.max(-c, Math.min(c, low - l0));
+  hp.y -= low;
+  for (const g of LG.list) {
+    const j = _lJ.copy(g.uOff).applyQuaternion(hq).add(hp), d = _lD.subVectors(g.A, j); let dist = d.length();
+    if (dist < 1e-6) { d.set(0, -1, 0); dist = 1e-6; } else d.multiplyScalar(1 / dist);
+    dist = Math.max(Math.abs(g.L1 - g.L2) + 1e-3, Math.min((g.L1 + g.L2) * 0.9995, dist));
+    const p = g.pole; p.addScaledVector(d, -p.dot(d)); if (p.lengthSq() < 1e-10) p.set(0, 0, 1).addScaledVector(d, -d.z); p.normalize();
+    const a = (g.L1 * g.L1 - g.L2 * g.L2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, g.L1 * g.L1 - a * a));
+    const kn = _lK.copy(j).addScaledVector(d, a).addScaledVector(p, h), an = _lE.copy(j).addScaledVector(d, dist), n = _lN.crossVectors(p, d);
+    const qu = p174Basis(_lU.subVectors(kn, j), n, g.eu.modelQ).multiply(g.rU), ql = p174Basis(_lV.subVectors(an, kn), n, g.el.modelQ).multiply(g.rL), qf = g.ef.modelQ;
+    const gn = g.n99, ah = (an.x - g.x99) * gn.x + (an.y - LG.mn - g.h99) * gn.y + (an.z - g.z99) * gn.z;   // Knoechel ueber der Bodenebene dieses Fusses (Ebene durch den Standpunkt)
+    for (let it = 0; it < 2; it++) {   // Fussspitze/Ferse nicht in den Boden
+      const tv = _lT.copy(g.toe).applyQuaternion(qf), ty = ah + tv.dot(gn);
+      if (ty < -1e-4) { qf.premultiply(_lQ.setFromAxisAngle(_lAX, -Math.min(0.7, -ty / Math.max(0.3 * g.toe.z, Math.hypot(tv.z, tv.x))))); continue; }
+      const ev = _lT.copy(g.heel).applyQuaternion(qf), ey = ah + ev.dot(gn);
+      if (ey < -1e-4) qf.premultiply(_lQ.setFromAxisAngle(_lAX, Math.min(0.7, -ey / Math.max(-0.3 * g.heel.z, Math.hypot(ev.z, ev.x)))));
+    }
+    g.u.quaternion.copy(_lQ2.copy(hq).invert()).multiply(qu);
+    g.l.quaternion.copy(_lQ2.copy(qu).invert()).multiply(ql);
+    g.f.quaternion.copy(_lQ2.copy(ql).invert()).multiply(qf);
+  }
+}
+function p199AirK(rig) { const G = rig.g6, Q = G && G.k91; return P199.on && Q && Q.v99 && G.w > 0.5 ? Q.cr : 0; }   // 1 = in der Luft fuehrt die Sprunghaltung: keine zusaetzliche Hocke (heroCrouch)
+function p199Take(rig, Q, LG, v, t) {   // Absprung: welches Bein fuehrt, von welcher Haltung aus
+  Q.airT = 0; Q.vy0 = Math.max(0, W.vy || 0); Q.u = Q.vy0 > 1 ? 0 : 0.5; Q.jr = p186Sm(0.8, 2.4, v);
+  const s0 = Q.L[0].sw, s1 = Q.L[1].sw;
+  for (let i = 0; i < 2; i++) { const g = LG.list[i], L = Q.L[i];   // eigene letzte Haltung (g.A hat p174Legs in diesem Bild schon mit der Clip-Haltung ueberschrieben)
+    if (t - L.at < 0.12) { L.jx = L.ax; L.jz = L.az; L.jy = L.ay; } else { L.jx = g.A.x; L.jz = g.A.z; L.jy = g.A.y - g.A0.y; }
+    L.jh = L.jy * rig.hs; L.jq = 0; L.sw = 0; L.go = 0; }
+  Q.lead = s0 && !s1 ? 0 : s1 && !s0 ? 1 : Q.L[0].jz >= Q.L[1].jz ? 0 : 1;   // das Schwungbein fuehrt, sonst das vordere
+}
+function p199Loco(rig) {
+  const G = rig.g6 === undefined ? p186Setup(rig) : rig.g6; if (!G) return;
+  G.w = 0; if (!P186.on) return;
+  const per = rig.per, A = per.actions, K = P186.K, K9 = P191.K, KL = P199.K, LG = rig.legs, hs = rig.hs, me = rig === HERO.rig, PI2 = Math.PI * 2;
+  const Q = G.k91 && G.k91.v99 ? G.k91 : (G.k91 = { v99: 1, t: -9, run: 0, vq: 0, adv: 0, set: false, L: [p199Leg(), p199Leg()], gy: 0, gv: 0, tk: 0, ter: 0, og: 0, bank: 0, lkY: 0, lkP: 0, air: 0, airT: 0, wasAir: false, hold: 0, vg: 0, vs: 0, ks: 0, kw: 0, gl: 0, gr: 0, ry0: 0, mq: false, vy0: 0, lead: 0, jr: 0, sl: 0, cr: 0, u: 0 });
+  let w = Math.min(1, p186W(A.Idle) + p186W(A.Walk) + p186W(A.Run)); if (rig.sit || rig.bike) w = 0;
+  // Zeit und echtes Tempo der Figur in der Welt (vorwaerts / seitwaerts), Drehgeschwindigkeit
+  const t = per.mixer.time; let dt = G.t < 0 ? 0 : t - G.t; if (dt > 0.4) G.fade = 0;   // war eine Weile nicht dran (Sitzen, Schwimmen, Ein-/Aussteigen ...): weich einblenden
+  G.t = t; if (!(dt > 0) || dt > 0.4) dt = 0;
+  const air = me && !!W.air && !(rig.sit || rig.bike);   // p199: in der Luft fuehrt das Gangmodell selbst (Sprunghaltung), nicht der Sprung-Clip
+  if (me) { if (air) { if (!Q.wasAir) p199Take(rig, Q, LG, Math.hypot(G.vf, G.vl), t); Q.airT += dt; w = 1; const vy = W.vy || 0; Q.u = Q.vy0 > 1 ? Math.max(0, Math.min(1, (Q.vy0 - vy) / (2 * Q.vy0))) : 0.5 + 0.5 * Math.max(0, Math.min(1, -vy / 5)); }
+    else if (Q.hold > 0) { Q.hold -= dt; if (!(W.swim || W.ride || rig.sit || rig.bike)) w = Math.max(w, Math.min(1, Q.hold * 8)); }
+    Q.air += ((air ? 1 : 0) - Q.air) * Math.min(1, dt * KL.ja); Q.cr = air ? 1 : Q.cr - Q.cr * Math.min(1, dt * 30); }
+  per.root.updateWorldMatrix(true, false); const m4 = per.root.matrixWorld.elements, px = m4[12], pz = m4[14], ry = m4[13], yaw = Math.atan2(m4[8], m4[10]);
+  const still = me && !(W.speed > 0.05); let rdx = 0, rdz = 0, tele = false;
+  if (dt > 0 && G.has) { const dx = px - G.px, dz = pz - G.pz, sn = Math.sin(yaw), cs = Math.cos(yaw); const ps = me ? P199.ps : -1, tv = ps >= 0 ? ps : dt; let vf = G.vf, vl = G.vl; if (tv > 0) { vf = (dx * sn + dz * cs) / tv; vl = (dx * cs - dz * sn) / tv; }
+    rdx = dx; rdz = dz;
+    if (Math.hypot(dx, dz) > 9 * Math.max(tv, dt)) { vf = G.vf; vl = G.vl; tele = true; }   // versetzt (Teleport), kein Schritt
+    if (still) { vf = 0; vl = 0; }   // Spielfigur steht: Tempo klingt aus (vorher hart 0 -> Fuesse sprangen)
+    const k = Math.min(1, dt * 9); G.vf += (vf - G.vf) * k; G.vl += (vl - G.vl) * k; Q.vq += (Math.hypot(vf, vl) - Q.vq) * Math.min(1, dt * 30);
+    let dy = yaw - G.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (tv > 0) G.om += (dy / tv - G.om) * Math.min(1, dt * 8);
+    if (Math.abs(ry - Q.ry0) > KL.gmax) tele = true; }   // p199: in einem Bild weit nach oben oder unten versetzt (Kante, Falltuer, Aufzug-Sprung): Fuesse bleiben am Koerper
+  if (dt > 0 || !G.has) { G.px = px; G.pz = pz; G.yaw = yaw; G.has = true; }
+  const v = Math.hypot(G.vf, G.vl);
+  if (dt > 0) { G.acc += ((v - G.v0) / dt - G.acc) * Math.min(1, dt * 5); G.v0 = v; }
+  if (G.fade < 1) { G.fade = Math.min(1, G.fade + dt * 4.5); w *= G.fade * G.fade * (3 - 2 * G.fade); }
+  if (w < 0.004) return;
+  let fresh = !(t - Q.t <= 0.4) || t < Q.t; Q.t = t;   // Beine waren eine Weile nicht dran: Lage neu aus dem Schrittzyklus
+  const runT = p186Sm(K.vr0, K.vr1, v); if (fresh) Q.run = runT; else Q.run += (runT - Q.run) * Math.min(1, dt * K9.rs);
+  const run = Q.run, spr = p186Sm(2.2, 5.6, v), mv = p186Sm(0.06, 0.45, v), trn = (1 - mv) * p186Sm(1.2, 2.6, Math.abs(G.om)), mm = Math.max(mv, trn);
+  const dxn = v > 0.05 ? G.vl / v : 0, dzn = v > 0.05 ? G.vf / v : 1, q = Math.max(0.6, Math.sqrt(dzn * dzn + 0.36 * dxn * dxn));   // seitwaerts: 0,6-fache Schrittweite in schnellerer Folge
+  const S = G.sty, legM = LG.L * hs, f = Math.max(trn * 1.9, Q.set ? K9.fs * (1 - mv) : 0, ((K.fw0 + K.fw1 * v) * (1 - run) + (K.fr0 + K.fr1 * v) * run) * Math.sqrt(0.86 / legM) * S.cad * (1 + KL.sc * Q.ks * Q.tk) / q), T = 2 / f;
+  const step = dt > 0 && !air && (mm > 0.01 || Q.set) ? dt / T + Math.min(Q.adv, dt * K9.pull) : 0; if (step > 0) G.ph = (G.ph + step) % 1; if (step > 0.3) fresh = true;
+  let beta = K.bw * (1 - run) + Math.max(0.2, Math.min(0.45, K.br0 - K.br1 * v)) * run, d = v * T * beta; const dm = K.dmax * legM * q; if (d > dm) { d = dm; beta = d / (v * T); }
+  const af = K.afw * (1 - run) + K.afr * run, ks = Math.max(0.3, Math.min(1.15, d / 0.75)), rl = p186Sm(0.3, 0.8, (Q.vq + 0.05) / (v + 0.05));   // rl: Figur bremst gerade -> naeher an der Huefte aufsetzen
+  let ph = G.ph; const s0 = G.s0, hipX = rig.hip0.x, tA = G.tA, tP = G.tP, tQ = G.tQ;
+  const fz = Math.max(0, dzn), rto = (K.to * (1 - run) * ks + K.toR * run) * mm * fz, ths = (K.hs * (1 - run) * ks + K.hsR * run) * mm * fz, uo = K.ho * (1 - run) + K.hoR * run;   // Abrollen nur vorwaerts
+  const kx = 1 - mv * (1 - (S.nw * (1 - run) + K.nr * run)), hub = (K.lw * (1 - run) + Math.min(0.3, K.lr0 + K.lr1 * Math.max(0, v - 2.2)) * run) * mm;
+  const hpar = LG.hips.parent; hpar.updateWorldMatrix(true, false); const M = hpar.matrixWorld, Mi = _p191m.copy(M).invert(), lim = K9.reach * LG.L, carry = air || tele;
+  // p199: Boden unter den Fuessen. Spielfigur: wenn sie laut Spiel auf dem Boden steht; Passanten (per.ter9): nahe der Kamera; alle anderen: nur wenn ihre Hoehe zum Boden passt (Laden-Boeden kennt groundAt nicht)
+  let tOn = false, onG = false; if (!air) { const cdx = px - camera.position.x, cdz = pz - camera.position.z, near = cdx * cdx + cdz * cdz < KL.gd * KL.gd;
+    if (me) tOn = onG = Math.abs(groundAt(px, pz, ry + 0.6) - ry) < 0.03; else if (per.ter9) tOn = near; else { if (fresh || Q.og === 0) Q.og = Math.abs(groundAt(px, pz, ry + 0.6) - ry) < 0.03 ? 1 : -1; tOn = near && Q.og === 1; } }
+  const plat = me && (still || P199.lf > 0); if (me && P199.lf > 0) P199.lf--;   // die Spielfigur wird getragen (sie steht, oder sie faehrt im Aufzug mit): eine Hoehenaenderung ist dann weder Stufe noch Hang
+  const rdy = fresh || tele || !(dt > 0) ? 0 : ry - Q.ry0, stp = !plat && Math.abs(rdy) > 0.07 && Math.abs(rdy) > 0.5 * Math.hypot(rdx, rdz);   // rdy: so viel wurde die Figur in diesem Bild gehoben oder gesenkt; stp: das war eine Stufe (kein Hang)
+  if (plat && rdy) { Q.gy += rdy; Q.gr += rdy; for (let i = 0; i < 2; i++) { const L = Q.L[i]; L.gy += rdy; L.g0 += rdy; L.g1 += rdy; L.ga += rdy; L.gb += rdy; L.gc += rdy; } }   // getragen: alle gemerkten Hoehen gehen mit (sonst haengt die Figur im Aufzug nach und sinkt in den Boden)
+  if (fresh || tele || air) { Q.vg = 0; Q.vs = 0; } else if (dt > 0) { const vy = plat ? 0 : Math.min(12, Math.abs(rdy) / dt); Q.vg += (vy - Q.vg) * Math.min(1, dt * 7); Q.vs += ((stp ? vy : 0) - Q.vs) * Math.min(1, dt * 5); }   // vg: wie schnell sich der Boden unter der Figur hebt oder senkt; vs: der Anteil durch Stufen
+  Q.ry0 = ry; let gli = false; if (Q.vg > (Q.tk > 0.5 ? KL.vg1 : KL.vg0)) { gli = me && onG; tOn = false; }   // Sprint auf der Treppe: so schnell kann kein Fuss Stufen treffen. Die Spielfigur gleitet dort auf der Mittellinie der Stufen (gli), alle anderen bleiben wie vor p199
+  if (fresh) { Q.tk = tOn ? 1 : 0; Q.gl = 0; } else { Q.tk += ((tOn ? 1 : 0) - Q.tk) * Math.min(1, dt * (gli ? 20 : 8)); Q.gl += ((gli ? 1 : 0) - Q.gl) * Math.min(1, dt * 12); }
+  const tk = Q.tk, vxw = G.vf * Math.sin(yaw) + G.vl * Math.cos(yaw), vzw = G.vf * Math.cos(yaw) - G.vl * Math.sin(yaw);
+  { const kT = me && onG ? p186Sm(KL.s0, KL.s1, Q.vs) : 0; if (fresh) Q.ks = 0; else Q.ks += (kT - Q.ks) * Math.min(1, dt * 8); }   // 0..1: die Spielfigur geht gerade ueber Stufen (weich, sonst springt die Koerperhoehe beim Wechsel)
+  Q.mq = mv > 0.5;   // in Bewegung (fuer die Stufenregel in p199Lock)
+  if (me && onG && dt > 0 && !fresh && !tele) {   // Mittellinie der Stufen: Mittel aus vier Bodenpunkten um einen Punkt kurz vor der Figur, leicht geglaettet. Der Vorgriff (Tempo mal rt) gleicht die Glaettung aus: auf gleichmaessiger Treppe ohne Nachhaengen, am Ende ohne Ueberschwingen
+    const vh = Math.hypot(vxw, vzw), ux = vh > 0.3 ? vxw / vh : Math.sin(yaw), uz = vh > 0.3 ? vzw / vh : Math.cos(yaw), lk = Math.min(0.4, vh * KL.rt), rw = KL.rw;
+    const a1 = p199Gnd(px + ux * (lk - rw), pz + uz * (lk - rw), ry), a2 = p199Gnd(px + ux * (lk - rw / 3), pz + uz * (lk - rw / 3), a1), a3 = p199Gnd(px + ux * (lk + rw / 3), pz + uz * (lk + rw / 3), a2), a4 = p199Gnd(px + ux * (lk + rw), pz + uz * (lk + rw), a3);
+    Q.gr += (0.25 * (a1 + a2 + a3 + a4) - Q.gr) * (1 - Math.exp(-dt / KL.rt));
+    const kT = Math.max(Math.abs(a2 - a1), Math.abs(a3 - a2), Math.abs(a4 - a3)) > 0.1 ? mv : 0; Q.kw += (kT - Q.kw) * Math.min(1, dt * (kT > Q.kw ? 14 : 5)); }   // kw: im Messfenster liegt eine Stufenkante (Treppe, Bordstein) und die Figur geht -> der Koerper folgt der Mittellinie (schon vor der ersten Stufe)
+  else { Q.gr = ry; Q.kw = fresh || tele ? 0 : Q.kw - Q.kw * Math.min(1, dt * 5); }
+  const gO = Math.max(-KL.gmax, Math.min(KL.gmax, Q.gr - ry)) * Q.gl * (1 - tk);   // Gleiten: beide Fuesse auf der Mittellinie statt auf der springenden Hoehe der Figur
+  if (me && Q.wasAir && !air) { const go = mv > 0.5; if (go) G.ph = ph = (0.06 - Q.lead * 0.5 + 1) % 1; Q.hold = 0.3;   // gelandet: das vordere Bein steht, wo es aufkommt; beim Weiterlaufen schwingt das hintere gleich durch
+    for (let i = 0; i < 2; i++) { const L = Q.L[i];
+      if (go && i !== Q.lead) { L.sw = 1; L.a = 0; L.du = Math.max(K9.dmin, 1 - (ph + i * 0.5) % 1); L.go = 0; L.sx = L.bx; L.sz = L.bz; L.dy0 = L.dy; L.r0 = L.jq; L.lf = 0; L.gy = ry; L.ge = 0; L.g0 = L.g1 = L.ga = L.gb = L.gc = ry + L.jh; L.gq = 1; L.ld = 1; L.spT = L.srT = 0;
+        _p191v.set(L.bx, LG.list[i].A0.y, L.bz).applyMatrix4(M); L.wx = _p191v.x; L.wz = _p191v.z; }
+      else { p199Lock(L, LG.list[i], M, L.bx, L.bz, ry, tOn, Q, yaw, me); L.yw = yaw; L.ge = ry + L.jh - L.gy; L.sw = 0; L.go = 0; } } }
+  Q.wasAir = air;
+  let nsw = 0, dmax = 0, kmax = -1, adv = 0;
+  for (let i = 0; i < 2; i++) {
+    const g = LG.list[i], L = Q.L[i], p = (ph + i * 0.5) % 1, hA = -g.toe.y, Lb = K.ball * g.toe.z, Lh = -g.heel.z, o = _g6o;
+    const hx0 = hipX + (g.A0.x - hipX) * kx, hz0 = g.A0.z, lx = hx0 + dxn * d * af * rl / hs, lz = hz0 + dzn * d * af * rl / hs;   // Platz unter der Huefte, Aufsetzpunkt
+    let bx = hx0, bz = hz0, lift = 0, rho = 0, wl = 1, we = 0, hOf = 0; if (dt > 0) L.ge *= Math.exp(-dt * 18); L.gh = L.gy + L.ge;
+    if (air) {   // p199: Sprunghaltung. Fuehrendes Bein (lead) vorn mit hohem Knie, das andere erst gestreckt nach hinten, dann angezogen, vor der Landung beide nach unten
+      const ld = i === Q.lead, u = Q.u, kr = Q.jr, k1 = p186Sm(0, 0.62, u), k2 = p186Sm(0.42, 1, u), sA = p186Sm(0, 0.14, Q.airT), sp = Math.sin(Math.PI * u);
+      const jp = ld ? KL.jl : KL.jt, azR = jp[0] + (jp[1] - jp[0]) * k1 + (jp[2] - jp[1]) * k2, ayR = jp[3] + (jp[4] - jp[3]) * k1 + (jp[5] - jp[4]) * k2;
+      const az = azR * kr + 0.03 * (1 - kr), ay = ayR * kr + (0.16 * sp + 0.01) * (1 - kr), rhA = (ld ? 0.1 - 0.1 * k1 - 0.12 * k2 : 0.55 - 0.05 * k1 - 0.45 * k2) * kr + 0.3 * sp * (1 - kr);
+      bx = L.jx + (hx0 - L.jx) * sA; bz = L.jz + (hz0 + az / hs - L.jz) * sA; hOf = L.jy + (ay / hs - L.jy) * sA; rho = rhA * sA; L.jq = rho; o.y = 0; o.z = 0;
+      L.sw = 0; L.go = 0; L.dy *= 1 - sA; L.yw = yaw + L.dy; p191Lock(L, g, M, bx, bz); L.gy = L.g0 = L.g1 = L.ga = L.gb = L.gc = L.gh = ry; L.ge = 0; L.jh = hOf * hs; L.spT = L.srT = 0;
+    } else {
+    if (fresh) { L.go = 0; L.yw = yaw; L.dy = 0; L.dy0 = 0;
+      if (p < beta || mm <= 0.01) { const al = mm > 0.01 ? d * (af - p / beta) : 0; L.sw = 0; p199Lock(L, g, M, hx0 + dxn * al / hs, hz0 + dzn * al / hs, ry, tOn, Q, yaw, me); L.ge = 0; L.g0 = L.g1 = L.gy; L.sp = L.spT; L.sr = L.srT; }
+      else { const z0 = d * (af - 1); L.sw = 1; L.du = 1 - beta; L.a = p - beta; L.sx = hx0 + dxn * z0 / hs; L.sz = hz0 + dzn * z0 / hs; L.lf = 0; L.r0 = rto; L.gy = L.g0 = L.g1 = L.ga = L.gb = L.gc = ry; L.ge = 0; L.gq = 1; L.sp = L.sr = L.spT = L.srT = 0; _p191v.set(L.sx, g.A0.y, L.sz).applyMatrix4(M); L.wx = _p191v.x; L.wz = _p191v.z; } }
+    else if (L.sw) { L.a += step; if (L.a >= L.du) { L.sw = 0; const gh = L.g1; L.yw = yaw + L.dy; p199Lock(L, g, M, lx, lz, ry, tOn, Q, L.yw, me, gh); L.ge = tOn ? gh - L.gy : 0; } }   // aufsetzen: Punkt und Richtung in der Welt merken
+    else if (carry) { L.yw = yaw + L.dy; p199Lock(L, g, M, L.bx, L.bz, ry, tOn, Q, L.yw, me); L.ge = 0; }   // Sprung / versetzt: Fuss bleibt am Koerper
+    else { if (still) { L.wx += rdx; L.wz += rdz; } if (tk < 0.02) { L.gy = ry; L.ge = 0; } const b = _p191v.set(L.wx, L.wy, L.wz).applyMatrix4(Mi); L.bx = b.x; L.bz = b.z; if (!(b.x === b.x && b.z === b.z)) { p199Lock(L, g, M, hx0, hz0, ry, tOn, Q, yaw, me); L.ge = 0; } }
+    if (!L.sw) {
+      let ex = L.bx - hx0, ez = L.bz - hz0, e = Math.hypot(ex, ez);
+      if (e > lim) { const k = lim / e, o0 = L.gy + L.ge; ex *= k; ez *= k; e = lim; p199Lock(L, g, M, hx0 + ex, hz0 + ez, ry, tOn, Q, L.yw, me, o0); L.ge = o0 - L.gy; }   // zu weit weg (harte Wende, Ruckler): Fuss wird mitgezogen
+      let dy = L.yw - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); if (dy > K9.fy) { dy = K9.fy; L.yw = yaw + dy; } else if (dy < -K9.fy) { dy = -K9.fy; L.yw = yaw + dy; } L.dy = dy;
+      const em = e * hs, u = p / beta, al = (ex * dxn + ez * dzn) * hs, uk = d > 0.08 ? af - al / d : 0, ue = Math.min(1, Math.max(u, uk));   // u: Standphase nach der Uhr, uk: nach der Lage des Fusses
+      rho = ue < K.flat ? -ths * (1 - ue / K.flat) : ue > uo ? rto * p186Sm(uo, 1, ue) : 0;   // Abrollen nach Zeit, frueher wenn der Fuss schon weit hinten steht
+      if (!air && (L.go || ((p >= beta || (mv > 0.5 && (uk > K9.uk || (p > 0.5 * beta && Math.abs(dy) >= K9.fy)))) && mm > 0.01 && (run > 0.5 || !Q.L[1 - i].sw)))) {   // abheben: Uhr, Fuss am Ende seiner Strecke oder Koerper weit weggedreht
+        L.sw = 1; L.a = 0; L.du = L.go ? K9.sd : Math.max(K9.dmin, 1 - p); L.go = 0; L.sx = L.bx; L.sz = L.bz; L.dy0 = L.dy; L.r0 = rho; L.lf = Math.min(K9.lf, K9.lfk * Math.hypot(lx - L.bx, lz - L.bz) * hs); L.g0 = L.g1 = L.ga = L.gb = L.gc = L.gy + L.ge; L.gq = 1; L.ld = 0; L.tf = 0;
+      } else { if (mv > 0.5 && d > 0.15 && u < 1) adv = Math.max(adv, (Math.min(uk, 1.05) - u) * beta);
+        p186Piv(rho, hA, Lb, Lh, o);
+        bx = L.bx; bz = L.bz; L.gh = L.gy + L.ge; hOf = (Math.max(-KL.gmax, Math.min(KL.gmax, L.gh - ry)) * tk + gO) / hs; if (em > dmax) { dmax = em; kmax = i; } }
+    }
+    if (L.sw) { nsw++;
+      const s = Math.min(1, L.a / L.du), s2 = s * s, s3 = s2 * s, h01 = 3 * s2 - 2 * s3, gm = -d / beta * L.du * (1 - run + K.swk * run) * (2 * s3 - 3 * s2 + s) / hs;   // wie der Schwung in p186, aber vom echten Startpunkt aus
+      const b = Math.sin(Math.PI * Math.pow(s, 0.8)); lift = Math.max(hub, L.lf) * b * Math.sqrt(Math.max(0, b)); if (L.ld) lift *= p186Sm(0, 0.35, s);   // nach einer Landung hebt das Bein weicher an
+      if (tOn && (L.gq || me)) { const rem = (L.du - L.a) * T, w3 = _p191v.set(lx, g.A0.y, lz).applyMatrix4(M), ex = w3.x + vxw * rem, ez = w3.z + vzw * rem, kq = L.gq ? 1 : Math.min(1, dt * 20);   // wo der Fuss aufsetzen wird ...
+        let gn = me || Q.ter > 0 ? NaN : p199Gnd(ex, ez, L.g0), lin = true;
+        if (!(Math.abs(gn - L.g0) <= 0.012)) { const dx = ex - L.wx, dz = ez - L.wz;   // ... und der Boden auf dem Weg dorthin: Kette vom Abhebepunkt aus, jedes Stueck hoechstens gmax (so zaehlen auch Treppenstufen als Boden, Kanten und Waende nicht)
+          const ga = p199Stp(L.wx + dx * 0.25, L.wz + dz * 0.25, L.g0), gb = p199Stp(L.wx + dx * 0.5, L.wz + dz * 0.5, ga), gc = p199Stp(L.wx + dx * 0.75, L.wz + dz * 0.75, gb); gn = p199Stp(ex, ez, gc);
+          if (gn === gn) { const sn = Math.sin(yaw), cs = Math.cos(yaw), gz = p199Stp(ex + sn * KL.sl, ez + cs * KL.sl, gn) - gn;   // wie beim Aufsetzen (p199Lock): Stufe unter den Zehen -> der Vorfuss landet gleich auf der oberen Stufe
+            if (gz > KL.se && gz <= KL.st && (Q.mq || p199Gnd(ex + sn * KL.sb, ez + cs * KL.sb, gn) - gn > KL.se)) gn += gz;
+            L.tf = KL.sl / Math.max(0.3, Math.hypot(dx, dz));
+            lin = false; L.ga += (ga - L.ga) * kq; L.gb += (gb - L.gb) * kq; L.gc += (gc - L.gc) * kq; } else gn = p199Gnd(ex, ez, ry); }   // Kette gerissen (Kante, Wand): Landung auf der Hoehe der Figur wie vor p199
+        L.g1 += (gn - L.g1) * kq; if (lin) { const dg = L.g1 - L.g0; L.ga = L.g0 + dg * 0.25; L.gb = L.g0 + dg * 0.5; L.gc = L.g0 + dg * 0.75; }
+        L.gq = 0; }
+      { let gh = p199Prof(L, L.g1 > L.g0 + 0.05 ? Math.min(1, h01 + L.tf) : h01); gh = L.g0 + (gh - L.g0) * p186Sm(0, 0.2, s); gh += (L.g1 - gh) * p186Sm(0.75, 1, s); L.gh = gh; hOf = (Math.max(-KL.gmax, Math.min(KL.gmax, gh - ry)) * tk + gO) / hs; lift += Math.min(0.05, 0.25 * Math.abs(L.g1 - L.g0)) * tk * Math.sin(Math.PI * s); }
+      const rs = L.r0 + (rto - L.r0) * p186Sm(0, 0.3, s);   // Fusswinkel beim Abheben: von dem, den er am Boden hatte, zum ueblichen Abstosswinkel
+      rho = rs + (-ths - rs) * p186Sm(0.05 + run * 0.3, 0.85 + run * 0.07, s);
+      p186Piv(rs, hA, Lb, Lh, o); p186Piv(-ths, hA, Lb, Lh, _g6o2); o.y += (_g6o2.y - o.y) * s; o.z += (_g6o2.z - o.z) * s;
+      bx = L.sx + (lx - L.sx) * h01 + dxn * gm; bz = L.sz + (lz - L.sz) * h01 + dzn * gm;
+      wl = p186Sm(K9.w1, K9.w2, s); we = 1 - p186Sm(0, K9.w0, s); L.dy = L.dy0 * (1 - p186Sm(0, 0.6, s)); }
+    }
+    const fy = L.dy; let hS = 0;
+    { const kq = Math.min(1, dt * KL.sr), st = air ? 0 : tk; L.sp += (L.spT * st - L.sp) * kq; L.sr += (L.srT * st - L.sr) * kq; }   // Fuss legt sich an die Schraege (bleibt im Schwung so)
+    { const n = g.n99 || (g.n99 = new THREE.Vector3()), pp = L.spT * tk, pr = L.srT * tk; g.h99 = air ? -1e3 : hOf; g.x99 = bx; g.z99 = bz; n.set(0, 1, 0);   // Bodenebene unter diesem Fuss (fuer p199Solve)
+      if (!air && (Math.abs(pp) > 0.002 || Math.abs(pr) > 0.002)) { n.applyQuaternion(_p199q.setFromEuler(_p199e.set(pp, 0, pr, 'XYZ'))); if (fy) n.applyAxisAngle(_p191Y, fy);
+        hS = -(n.x * Math.sin(fy) + n.z * Math.cos(fy)) * o.z / n.y + (g.A0.y - LG.mn) * (1 / n.y - 1); } }   // Abrollen entlang der Schraege, Knoechel senkrecht ueber der Ebene
+    tA.set(bx + o.z * Math.sin(fy), g.A0.y + hOf + hS + o.y + lift / hs, bz + o.z * Math.cos(fy)); L.ax = tA.x; L.ay = tA.y - g.A0.y; L.az = tA.z; L.at = t;
+    tP.set(Math.sign(g.A0.x - hipX) * 0.07, 0, 1); tQ.setFromAxisAngle(_g6X, rho); if (Math.abs(L.sp) > 0.002 || Math.abs(L.sr) > 0.002) tQ.premultiply(_p199q.setFromEuler(_p199e.set(L.sp, 0, L.sr, 'XYZ'))); if (fy) tQ.premultiply(_g6q.setFromAxisAngle(_p191Y, fy));
+    g.A.lerp(tA, w); g.pole.lerp(tP, w); g.ef.modelQ.slerp(tQ, w); if (w < 0.999 || !L.sw) { g.s91 = 0; g.w91 = 1; g.e91 = 0; } else { g.s91 = 1; g.w91 = wl; g.e91 = we; g.y91 = g.A0.y + o.y + ((L.g1 - ry) * tk + gO) / hs; }
+  }
+  Q.set = nsw > 0 || dmax > K9.eps;   // ein Fuss ist noch unterwegs oder steht nicht unter der Huefte: Uhr laeuft weiter
+  if (!nsw && kmax >= 0 && dmax > K9.eps && mv < 0.3 && Q.vq < K9.vs && !air) Q.L[kmax].go = 1;   // Schluss-Schritt, der weiter entfernte Fuss zuerst
+  Q.adv = adv > K9.pm ? adv : 0;
+  if (!Q.set && mm <= 0.01) G.ph = ph >= 0.01 && ph < 0.51 ? 0.26 : 0.76;   // Stand: ein Bein mitten in der Standphase, das andere hebt beim Losgehen sofort ab (im Stand haengt nichts Sichtbares an der Uhr)
+  // p199: Koerperhoehe folgt dem Mittel der beiden Fuesse (Stufen, Bordsteine, Haenge), weich gefedert
+  { const L0 = Q.L[0], L1 = Q.L[1], gt = tOn ? 0.5 * (L0.gh + L1.gh) : ry;   // gh: Bodenhoehe unter dem Standfuss bzw. laufende Bezugshoehe des Schwungfusses
+    if (fresh || tele || air || !(Q.gy === Q.gy)) { Q.gy = gt; Q.gv = 0; } else if (dt > 0) { const om = Math.min(40, KL.gs + KL.gk * Math.abs(Q.gv)), e = Math.exp(-om * dt), d0 = Q.gy - gt, c1 = (Q.gv + om * d0) * dt; Q.gy = gt + (d0 + c1) * e; Q.gv = (Q.gv - om * c1) * e; } }   // bei schneller Hoehenaenderung (Treppe) straffer, sonst haengt der Koerper nach
+  const kR = Math.max(Q.kw, Q.gl), bo = (Math.max(-KL.gmax, Math.min(KL.gmax, Q.gy - ry)) * (1 - kR) + Math.max(-KL.gmax, Math.min(KL.gmax, Q.gr - ry)) * kR) * Math.max(tk, Q.gl) / hs;   // auf Stufen (kR) folgt der Koerper der Mittellinie, sonst dem Mittel der Fuesse
+  { const sT = tOn && !air ? -0.5 * (Q.L[0].spT + Q.L[1].spT) * mv : 0; Q.sl += (sT - Q.sl) * Math.min(1, dt * 3); }   // p199: Steigung in Laufrichtung (aus der Fussneigung der letzten Schritte)
+  // p199: Kurvenlage beim Laufen; Blick der Spielfigur folgt der Kamera (seitlich und hoch/runter)
+  { const bT = air ? 0 : Math.max(-KL.bm, Math.min(KL.bm, -KL.bk * v * G.om)) * mv; Q.bank += (bT - Q.bank) * Math.min(1, dt * KL.br); }
+  if (me) { let rel = W.camYaw - W.yaw; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); const off = Math.abs(rel) > 2.3 || AIM.on || air, kq = Math.min(1, dt * KL.lr);
+    Q.lkY += ((off ? 0 : Math.max(-KL.lm, Math.min(KL.lm, rel * KL.ly)) * (v > 3 ? 0.35 : 1)) - Q.lkY) * kq; Q.lkP += ((off ? 0 : Math.max(-0.5, Math.min(0.42, -(W.camPitch || 0) * KL.lp))) - Q.lkP) * kq; }
+  // Becken: hoch/runter, zum Standbein, kippen und drehen; im Stand langsam das Gewicht verlagern
+  const S1 = Math.sin(PI2 * (ph - beta / 2 + 0.25)), C1 = Math.cos(PI2 * ph), C4 = Math.cos(2 * PI2 * (ph - beta / 2)), idl = 1 - mm, tt = t + G.seed;
+  const br = Math.sin(tt * 1.7), ws = (Math.sin(tt * 0.43) + 0.5 * Math.sin(tt * 0.19 + 1.3)) * idl;
+  const hy = (-(K.dw + K.aw * (d / 0.8) * (d / 0.8) * (0.5 - 0.5 * C4)) * (1 - run) - (K.dr * (0.35 + 0.65 * spr) + K.ar * (0.6 + 0.4 * spr) * C4) * run) * mv - (0.006 + 0.004 * Math.abs(ws)) * idl;
+  const hx = s0 * (K.sw * (1 - run) + K.swR * run) * S1 * mv + 0.026 * ws;
+  G.tH.set(hipX + (hx - Q.bank * 0.5 * legM) / hs, rig.hip0.y + hy / hs + bo, rig.hip0.z - 0.02 * run * mv / hs); LG.hips.position.lerp(G.tH, w);
+  // Waffe: Zielrichtung im Modellraum (Gieren aY, Neigen aP), weich ein- und ausblenden; Haende hoch (Passanten)
+  const gun = rig.gun6 || 0, hu = per.huK > 0.02 ? Math.min(1, per.huK) : 0;
+  if (gun && rig.aim6) { const ax = rig.aim6.x, az = rig.aim6.z, sn = Math.sin(yaw), cs = Math.cos(yaw);
+    G.aY = Math.max(-1.25, Math.min(1.25, Math.atan2(ax * cs - az * sn, ax * sn + az * cs))); G.aP = Math.max(-1, Math.min(1, Math.asin(Math.max(-1, Math.min(1, rig.aim6.y))))); }
+  if (dt > 0) G.aimK += ((gun && rig.aim6 ? 1 : 0) - G.aimK) * Math.min(1, dt * (rig.aim6 ? 16 : 7));
+  const kA = gun ? G.aimK : 0, bl = kA * (gun === 2 ? 0.5 : 0.12) * G.gunA.s;   // beim Zielen steht der Koerper schraeg (Waffenseite zurueck)
+  const yawP = -s0 * (K.py * (1 - run) * ks + K.pyR * run) * C1 * mv * (1 - 0.5 * kA) + 0.3 * bl, rollP = s0 * (K.pr * (1 - run) + K.prR * run) * S1 * mv * S.roll + 0.04 * ws;
+  const lean = (K.lean * (1 - run) + K.leanR * (0.35 + 0.65 * spr) * run) * mv * (1 - Q.air) + Math.max(-0.07, Math.min(0.1, G.acc * 0.018)) * mv * (1 - Q.air) + S.lean + Q.air * Q.jr * (0.16 - 0.24 * Q.u) + Math.max(-KL.lnd, Math.min(KL.lnu, KL.ln * Q.sl));
+  const yawC = s0 * (K.cy * (1 - run) * ks + K.cyR * (0.55 + 0.45 * spr) * run) * C1 * mv * (1 - 0.6 * kA) + bl + 0.5 * G.aY * kA + 0.28 * Q.lkY * (1 - kA);
+  const look = ((per.lookS || 0) + 0.72 * Q.lkY + Math.max(-0.3, Math.min(0.3, G.om * 0.12)) * mv + 0.1 * Math.sin(tt * 0.31) * idl) * (1 - kA) + G.aY * kA;
+  const E = G.E, qH = E.Hips.p6.setFromEuler(_g6e.set(lean * 0.3, yawP, rollP + Q.bank, 'YXZ')), qC = E.Chest.p6.setFromEuler(_g6e.set(lean + 0.012 * br * (idl + 0.3) - 0.3 * G.aP * kA + 0.2 * Q.lkP * (1 - kA), yawC, -0.4 * rollP + Q.bank, 'YXZ'));
+  E.Spine.p6.copy(qH).slerp(qC, 0.5); const qK = E.Head.p6.setFromEuler(_g6e.set(-0.1 * lean + 0.5 * S.lean - 0.7 * G.aP * kA + 0.16 * hu + (gun === 2 ? 0.16 * kA : 0) + Q.lkP * (1 - kA), look, (gun === 2 ? -0.16 * kA * G.gunA.s : 0) + 0.35 * Q.bank, 'YXZ')); E.Neck.p6.copy(qC).slerp(qK, 0.5);
+  // Arme: Schulter schwingt gegen das Bein derselben Seite, Ellbogen beugt beim Vorschwingen (Scharnier), Unterarm leicht nach innen, Handgelenk locker
+  const ka = Math.max(0.35, Math.min(1.25, v / 1.4)) * S.arm;
+  for (const a of G.arm) { const sg = a.s === s0 ? -1 : 1, an = PI2 * (ph - 0.03), sn = sg * Math.cos(an), fwd = 0.5 + 0.5 * sg * Math.cos(PI2 * (ph - 0.07)), gk = gun === 1 && a === G.gunA ? 0.45 : 1;
+    let sig = ((K.as0 + K.asw * ka * sn * gk) * (1 - run) + (K.sr0 + K.asr * (0.55 + 0.45 * spr) * sn * gk * S.armR) * run) * mv + (0.015 * br + 0.012 * Math.sin(tt * 0.61 + a.s)) * idl;
+    let eps = ((K.ew0 + K.ew1 * fwd * ka) * (1 - run) + (K.er0 + K.er1 * fwd) * run) * mv + K.ei * (1 - mv);
+    let alp = G.hang + 0.07 * run * mv; const psi = (K.inw * (1 - run) + K.inr * run) * mv * (0.4 + 0.6 * fwd) + K.ini * (1 - mv);
+    if (Q.air > 0.01) { const sL = Math.sign(LG.list[Q.lead].A0.x - hipX) || 1, fw = a.s === sL ? -1 : 1, sp = Math.sin(Math.PI * Q.u);   // Sprung: Arm gegenueber dem fuehrenden Bein vorn, im Scheitel beide etwas nach aussen
+      const sgA = (fw * (fw > 0 ? 0.8 - 0.5 * Q.u : 0.6 - 0.35 * Q.u) * Q.jr + 0.5 * sp * (1 - Q.jr)) * gk, epA = 1.25 * Q.jr + 0.6 * (1 - Q.jr); sig += (sgA - sig) * Q.air; eps += (epA - eps) * Q.air; alp += 0.16 * sp * Q.air; }
+    const du = _g6a.set(a.s * Math.sin(alp), -Math.cos(alp) * Math.cos(sig), Math.cos(alp) * Math.sin(sig)), hxs = _g6h.set(1, 0, 0).addScaledVector(du, -du.x).normalize();
+    const df = _g6b.copy(du).applyAxisAngle(hxs, -eps).applyAxisAngle(du, a.s * psi);
+    if (hu) { du.lerp(_g6c.set(a.s * 0.8, 0.55, 0.06).normalize(), hu).normalize(); df.lerp(_g6c.set(a.s * 0.12, 1, 0.12).normalize(), hu).normalize(); }
+    du.applyQuaternion(qC); df.applyQuaternion(qC); hxs.applyQuaternion(qC);
+    a.eu.p6.setFromUnitVectors(a.eu.restDir, du); a.el.p6.setFromUnitVectors(_g6c.copy(a.el.restDir).applyQuaternion(a.eu.p6), df).multiply(a.eu.p6);
+    if (hu) a.el.p6.premultiply(_g6q.setFromAxisAngle(df, -a.s * 0.7 * hu));   // Haende hoch: Handflaechen nach vorn
+    const lag = (K.hf * (1 - run) + K.hfR * run) * ka * -sg * Math.sin(an) * mv * (1 - hu) * gk;
+    a.eh.p6.setFromAxisAngle(hxs, lag).multiply(a.el.p6); if (hu) a.eh.p6.premultiply(_g6q.setFromAxisAngle(df, -a.s * 0.7 * hu)); }
+  if (gun && (gun === 2 || kA > 0.004)) p186Hold(rig, G, qH, qC, kA, gun === 2, 1 - 0.9 * run * mv);
+  // mit der Clip-Haltung mischen, lokale Drehungen setzen, Beine neu loesen
+  for (const e of rig.bones) { if (e.leg || !e.p6) continue; e.modelQ.slerp(e.p6, w); if (e.parent) e.hb.quaternion.copy(e.parent.modelQ).invert().multiply(e.modelQ); else e.hb.quaternion.copy(e.modelQ); }
+  p199Solve(rig, fresh ? 0 : dt); G.w = w;
 }
 // ---- web/p187-buildings.js (p187) ----
 // Neue Gebaeude aus Jonas' Modellen (Meshy, stark verkleinert, Texturen neu gebacken; Dateien p187-*.txt, erst in der Naehe geladen):
@@ -13302,7 +13574,7 @@ function updatePeds(dt) {
     P_.root.position.set(x, CITY.CURB_H, z); P_.root.quaternion.setFromAxisAngle(_AY, pd.yawNow);
     if (walking && panic) playAnim(P_, 'Run', 0.2, spd / 5.0);
     else if (walking) playAnim(P_, 'Walk', 0.3, pd.v / 1.3); else playAnim(P_, 'Idle', 0.45, pd.idleSp || 1);
-    tickPerson(P_, dt, Math.hypot(x - cx, z - cz));
+    P_.ter9 = 1; tickPerson(P_, dt, Math.hypot(x - cx, z - cz));
   }
 }
 function tickPerson(P_, dt, dist) {   // weit entfernte Personen ausblenden, mittlere seltener animieren (spart Leistung)
@@ -16499,8 +16771,8 @@ function heroRetarget(R) {
   // Huefthoehe
   const hipSrc = rig.bones[0].sb.getWorldPosition(_hv).applyMatrix4(_mInv).sub(rig.srcHip0);
   if (ik) p174Legs(rig, hipSrc); else rig.scene.getObjectByName('Hips').position.copy(rig.hip0).addScaledVector(hipSrc, rig.hipK);
-  if (rig.g6) rig.g6.w = 0; if (g6 && ik) { try { (P191.on ? p191Loco : p186Loco)(rig); } catch (e) { if (P191.on) { P191.on = false; P191.err = String(e && e.stack || e); console.error(e); } else { rig.g6 = null; if (!P186.err) { P186.err = 1; console.error(e); } } } }
-  heroCrouch(R ? (rig.crouchK || 0) : Math.max(SNEAK.k, ANIM.crouch), rig);
+  if (rig.g6) rig.g6.w = 0; if (g6 && ik) { try { (P199.on ? p199Loco : P191.on ? p191Loco : p186Loco)(rig); } catch (e) { if (P199.on) { P199.on = false; P199.err = String(e && e.stack || e); console.error(e); } else if (P191.on) { P191.on = false; P191.err = String(e && e.stack || e); console.error(e); } else { rig.g6 = null; if (!P186.err) { P186.err = 1; console.error(e); } } } }
+  heroCrouch(R ? (rig.crouchK || 0) : Math.max(SNEAK.k, ANIM.crouch * (1 - p199AirK(rig))), rig);
   if (R ? rig.sit : SELF_SIT || MP.ride || CHAIR.on || (BOAT.on && BOAT.cur && BOAT.cur.sit)) heroSit(rig);
   if (!R && SELF_SIT && rig.bike && curCar === 'quad' && !onFoot) { rig.scene.updateMatrixWorld(true); quadPose(rig); }
   if (!R) { p170Pose(rig); if (SELF_SIT && !rig.bike && !onFoot) { rig.scene.updateMatrixWorld(true); try { p192CarPre(rig); p173DriverPose(rig); } catch (e) { console.error(e); } } if (SELF_SIT && !onFoot) p192Ride(rig); }
@@ -18737,7 +19009,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -18850,6 +19122,7 @@ function frameBody(now) {
     }
     acc -= DT; steps++;
   }
+  P199.ps = steps * DT;
   if (acc > DT * 6) acc = 0;
 
   // Auto darstellen
