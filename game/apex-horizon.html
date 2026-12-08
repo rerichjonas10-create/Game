@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.97 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.99 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1613,8 +1613,8 @@ function p195Render() {   // ersetzt den Aufruf im frame: Dunst + Regen, dann p1
   try { p190Render(); } finally { if (city0) { f.near = n0; f.far = f0; } }
 }
 // p195 Teil 2: mehr Leben auf den Strassen (nur Effekte hoch). Eigener Zufall -> Stadtplan, parkende Autos usw. bleiben wie bisher.
-function p195ExtraCars() { return p195Hi() ? 10 : 0; }
-function p195ExtraPeds() { return p195Hi() ? 18 : 0; }
+function p195ExtraCars() { return p195Hi() ? 24 : 0; }   // p209: dichterer Verkehr (vorher 10)
+function p195ExtraPeds() { return p195Hi() ? 34 : 0; }   // p209: mehr Fussgaenger (vorher 18)
 // ---------------------------------------------------------------------------
 // p196 Modelle realistischer + bessere Farben.
 //  - Farbabstimmung fuer ALLE Materialien direkt im Tonemapping-Baustein (kostet praktisch nichts, auch auf dem Handy):
@@ -1860,7 +1860,7 @@ function p200Asph(g, s, rough) {   // zusaetzliche Risse, Teernaehte, Flicken, f
   const r = rng(2001), k = s / 512;
   for (let i = 0; i < 5; i++) {                       // feuchte Stellen: dunkler, glatt (spiegeln)
     const x = r() * s, y = r() * s, a = (20 + r() * 50) * k, b = a * (0.35 + r() * 0.5), rot = r() * 3;
-    g.fillStyle = rough ? 'rgba(0,0,0,0.24)' : 'rgba(8,9,11,0.2)'; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, 7); g.fill();
+    g.fillStyle = rough ? 'rgba(0,0,0,0.08)' : 'rgba(8,9,11,0.08)'; g.beginPath(); g.ellipse(x, y, a, b, rot, 0, 7); g.fill();
     g.beginPath(); g.ellipse(x + a * 0.4, y + b * 0.3, a * 0.55, b * 0.6, rot + 0.4, 0, 7); g.fill(); }
   for (let i = 0; i < 3; i++) {                       // Teernaehte: breite dunkle Linien, glaenzend
     let x = r() * s, y = r() * s, d = r() * 6.28; g.strokeStyle = rough ? 'rgba(0,0,0,0.5)' : 'rgba(10,10,12,0.42)'; g.lineWidth = 3.2 * k; g.beginPath(); g.moveTo(x, y);
@@ -2983,6 +2983,173 @@ function p207Tick() {
   P207.face = (f + 1) % 6;
 }
 function p207All() { for (let i = 0; i < 6; i++) { P207.k = P207.every; p207Tick(); } }   // fuer Tests: alle 6 Seiten sofort
+// ---------------------------------------------------------------------------
+// p209 Stadt lebendiger und echter (Grafik-Thread, Teil "Welt").
+//  - Palmen-Alleen an den breiten Hauptstrassen (instanziert, Wind von p206 wirkt auf die Wedel).
+//  - Mehr Verkehrsschilder: Strassennamen-Schilder an Kreuzungen (frei erfundene Namen), Vorfahrt achten,
+//    Fussgaengerueberweg, Parken, Halteverbot.
+//  - Pfuetzen nur noch, wenn die Strasse nass ist (bei trockenem Wetter waren sie dunkle Flecken).
+//  - Dichterer Verkehr und mehr Fussgaenger bei Effekten "hoch" (ueber p195ExtraCars / p195ExtraPeds).
+// Debug: __apexDebug.P209 (palms, signs, puddle).
+// ---------------------------------------------------------------------------
+const P209 = { off: false, palms: 0, signs: 0, puddle: null, err: null };
+const P209_NAMES = ['Ahornallee', 'Hafenring', 'Lindenweg', 'Moewenkai', 'Sonnenstrasse', 'Uferpromenade', 'Kastanienweg', 'Brueckenstrasse',
+  'Rosenallee', 'Am Leuchtturm', 'Werftstrasse', 'Seeblick', 'Marktstrasse', 'Palmenring', 'Dammtorweg', 'Sternstrasse'];
+function p209Free(boxes, x, z, r) {
+  for (const b of boxes) if (x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r) return false;
+  return true;
+}
+function p209Clear(clr, x, z) { for (const c of clr) if (c && x > c[0] - 2 && x < c[2] + 2 && z > c[1] - 2 && z < c[3] + 2) return false; return true; }
+// --- Palme: Stamm (gebogen, Ringe) + Krone (Wedel mit Knick in der Mitte) als je eine Geometrie
+function p209PalmGeo() {
+  const tp = [], tc = [], ti = [], H = 7.6, RS = 8, NR = 16, bend = 0.7;
+  const cA = new THREE.Color(), cB = new THREE.Color(); cA.set('#7d6a55').convertSRGBToLinear(); cB.set('#5a4a3b').convertSRGBToLinear();
+  for (let j = 0; j <= NR; j++) {
+    const t = j / NR, y = t * H, ox = bend * t * t, r = 0.17 + 0.06 * (1 - t) + 0.12 * Math.max(0, 1 - t * 8) ** 2, c = j % 2 ? cA : cB;
+    for (let i = 0; i <= RS; i++) { const a = i / RS * Math.PI * 2; tp.push(ox + Math.cos(a) * r, y, Math.sin(a) * r); tc.push(c.r, c.g, c.b); }
+  }
+  for (let j = 0; j < NR; j++) for (let i = 0; i < RS; i++) { const a = j * (RS + 1) + i, b = a + RS + 1; ti.push(a, b, a + 1, a + 1, b, b + 1); }
+  const trunk = new THREE.BufferGeometry(); trunk.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3)); trunk.setAttribute('color', new THREE.Float32BufferAttribute(tc, 3)); trunk.setIndex(ti); trunk.computeVertexNormals();
+  // Krone
+  const cp = [], cc = [], ci = [], top = [bend, H, 0], r = rng(9209);
+  const G0 = new THREE.Color().set('#3d6a29').convertSRGBToLinear(), G1 = new THREE.Color().set('#7c9440').convertSRGBToLinear(), BR = new THREE.Color().set('#8a6a3e').convertSRGBToLinear();
+  const frond = (az, el0, len, dead) => {
+    const N = 8, base = cp.length / 3, dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
+    let x = top[0], y = top[1], z = top[2];
+    for (let k = 0; k <= N; k++) {
+      const t = k / N, el = el0 - (dead ? 0.4 : 1.55) * Math.pow(t, 1.4), w = (dead ? 0.18 : 0.95) * Math.sin(Math.PI * Math.min(1, t * 1.15)) + 0.04, fold = 0.32 * w;
+      if (k) { const st = len / N; x += dx * Math.cos(el) * st; y += Math.sin(el) * st; z += dz * Math.cos(el) * st; }
+      const col = dead ? BR : G0.clone().lerp(G1, t * 0.8 + r() * 0.15);
+      cp.push(x + sx * w, y - fold, z + sz * w, x, y, z, x - sx * w, y - fold, z - sz * w);
+      for (let m = 0; m < 3; m++) cc.push(col.r * (m === 1 ? 0.85 : 1), col.g * (m === 1 ? 0.85 : 1), col.b * (m === 1 ? 0.85 : 1));
+    }
+    for (let k = 0; k < N; k++) { const a = base + k * 3; ci.push(a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5); }
+  };
+  const NF = 12; for (let i = 0; i < NF; i++) frond(i / NF * Math.PI * 2 + r() * 0.3, 0.55 + r() * 0.35, 3.3 + r() * 0.8, false);
+  for (let i = 0; i < 2; i++) frond(r() * 6.28, -0.9 - r() * 0.4, 1.8 + r() * 0.5, true);   // vertrocknete Wedel haengen
+  // Kokosnuesse: kleine Kugeln (als 8-Flaechner) unter der Krone
+  for (let i = 0; i < 5; i++) { const a = i * 1.3, cx = top[0] + Math.cos(a) * 0.22, cy = top[1] - 0.25 - r() * 0.1, cz = Math.sin(a) * 0.22, s = 0.11, b = cp.length / 3;
+    for (const [px, py, pz] of [[s, 0, 0], [-s, 0, 0], [0, s, 0], [0, -s, 0], [0, 0, s], [0, 0, -s]]) { cp.push(cx + px, cy + py, cz + pz); cc.push(0.12, 0.08, 0.04); }
+    for (const f of [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]]) ci.push(b + f[0], b + f[1], b + f[2]); }
+  const crown = new THREE.BufferGeometry(); crown.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3)); crown.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); crown.setIndex(ci); crown.computeVertexNormals();
+  return { trunk, crown };
+}
+// --- Schilder-Atlas: links 16 Strassennamen (je 512 x 64), rechts 4 runde/eckige Schilder (je 256 x 256)
+function p209Atlas() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024; const g = c.getContext('2d');
+  g.fillStyle = '#9aa0a4'; g.fillRect(0, 0, 1024, 1024);
+  P209_NAMES.forEach((n, k) => { const y = k * 64;
+    g.fillStyle = '#f4f4ef'; g.fillRect(2, y + 2, 508, 60); g.fillStyle = '#1d5d3a'; g.fillRect(7, y + 7, 498, 50);
+    g.strokeStyle = '#f4f4ef'; g.lineWidth = 2; g.strokeRect(11, y + 11, 490, 42);
+    g.fillStyle = '#f7f7f2'; g.font = '700 32px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, 256, y + 33); });
+  const sq = (k) => [512 + (k % 2) * 256, Math.floor(k / 2) * 256];
+  { const [x, y] = sq(0); g.fillStyle = '#9aa0a4'; g.fillRect(x, y, 256, 256);   // Vorfahrt achten: Dreieck auf der Spitze
+    g.fillStyle = '#c8241b'; g.beginPath(); g.moveTo(x + 8, y + 24); g.lineTo(x + 248, y + 24); g.lineTo(x + 128, y + 236); g.closePath(); g.fill();
+    g.fillStyle = '#f6f6f2'; g.beginPath(); g.moveTo(x + 46, y + 46); g.lineTo(x + 210, y + 46); g.lineTo(x + 128, y + 190); g.closePath(); g.fill(); }
+  { const [x, y] = sq(1); g.fillStyle = '#f6f6f2'; g.fillRect(x + 6, y + 6, 244, 244); g.fillStyle = '#1f5fb0'; g.fillRect(x + 16, y + 16, 224, 224);   // Fussgaengerueberweg
+    g.fillStyle = '#f6f6f2'; g.beginPath(); g.moveTo(x + 128, y + 30); g.lineTo(x + 228, y + 218); g.lineTo(x + 28, y + 218); g.closePath(); g.fill();
+    g.fillStyle = '#111'; g.beginPath(); g.arc(x + 132, y + 92, 13, 0, 7); g.fill(); g.lineWidth = 10; g.strokeStyle = '#111'; g.beginPath();
+    g.moveTo(x + 128, y + 108); g.lineTo(x + 120, y + 155); g.lineTo(x + 100, y + 196); g.moveTo(x + 120, y + 155); g.lineTo(x + 146, y + 196); g.moveTo(x + 102, y + 128); g.lineTo(x + 152, y + 136); g.stroke();
+    g.fillStyle = '#111'; for (let i = 0; i < 4; i++) g.fillRect(x + 60 + i * 36, y + 204, 22, 8); }
+  { const [x, y] = sq(2); g.fillStyle = '#f6f6f2'; g.fillRect(x + 6, y + 6, 244, 244); g.fillStyle = '#1f5fb0'; g.fillRect(x + 16, y + 16, 224, 224);   // Parken
+    g.fillStyle = '#f6f6f2'; g.font = '900 190px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', x + 128, y + 138); }
+  { const [x, y] = sq(3); g.fillStyle = '#9aa0a4'; g.fillRect(x, y, 256, 256);   // Halteverbot
+    g.fillStyle = '#c8241b'; g.beginPath(); g.arc(x + 128, y + 128, 122, 0, 7); g.fill(); g.fillStyle = '#1f5fb0'; g.beginPath(); g.arc(x + 128, y + 128, 92, 0, 7); g.fill();
+    g.strokeStyle = '#c8241b'; g.lineWidth = 26; g.beginPath(); g.moveTo(x + 60, y + 60); g.lineTo(x + 196, y + 196); g.moveTo(x + 196, y + 60); g.lineTo(x + 60, y + 196); g.stroke(); }
+  // Rueckseite (grau, Blech)
+  g.fillStyle = '#8b9094'; g.fillRect(512, 512, 512, 512);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t;
+}
+function p209Setup(group, boxes, busStops, clr) {
+  if (P209.off) return;
+  const CH = CITY.CURB_H, r = rng(20909), cityE = RN.edges.filter(e => e.C && e.C.city);
+  // ---------------- Palmen
+  const spots = [];
+  for (const e of cityE) { if (e.hw < 6.5 || e.s1 - e.s0 < 30) continue;
+    for (const side of [1, -1]) for (let s = e.s0 + 15; s < e.s1 - 13; s += 17) {
+      const p = plAt(e.pts, e.cum, s), nx = p[3] * side, nz = -p[2] * side, o = e.hw + 1.25, x = p[0] + nx * o, z = p[1] + nz * o;
+      if (busStops.some(b => Math.hypot(b.x - x, b.z - z) < 7) || !p209Clear(clr, x, z) || !p209Free(boxes, x, z, 1.6)) continue;
+      if (spots.some(q => Math.hypot(q[0] - x, q[1] - z) < 9)) continue;
+      spots.push([x, z, 0.85 + r() * 0.35, r() * 6.28]); } }
+  if (spots.length) {
+    const G = p209PalmGeo();
+    const tm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+    const cm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0, side: THREE.DoubleSide });
+    cm.name = 'p209_palm_leaf';
+    const trunks = new THREE.InstancedMesh(G.trunk, tm, spots.length), crowns = new THREE.InstancedMesh(G.crown, cm, spots.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), P = new THREE.Vector3(), S = new THREE.Vector3();
+    spots.forEach(([x, z, s, rot], k) => { q.setFromAxisAngle(up, rot); P.set(x, CH, z); S.set(s, s, s); m4.compose(P, q, S); trunks.setMatrixAt(k, m4); crowns.setMatrixAt(k, m4);
+      boxes.push({ x0: x - 0.28, z0: z - 0.28, x1: x + 0.28, z1: z + 0.28, h: 6, kind: 'p209palm', nofit: true, x, z }); });
+    trunks.castShadow = crowns.castShadow = true; trunks.receiveShadow = crowns.receiveShadow = true;
+    crowns.userData.p206w = 1; trunks.userData.p209 = crowns.userData.p209 = 1;
+    group.add(trunks, crowns); P209.palms = spots.length; P209.palmMesh = [trunks, crowns];
+  }
+  // ---------------- Schilder (eine zusammengefuegte Geometrie, Welt-Koordinaten)
+  const pos = [], uv = [], nor = [], idx = [], ppos = [], pidx = [];
+  const quad = (cx, cy, cz, ax, az, w, h, u0, v0, u1, v1) => {   // Flaeche mittig bei (cx,cy,cz), Breite entlang (ax,az), Normale = (-az, ax)
+    const b = pos.length / 3, hw = w / 2, hh = h / 2, nx = -az, nz = ax;
+    pos.push(cx - ax * hw, cy - hh, cz - az * hw, cx + ax * hw, cy - hh, cz + az * hw, cx + ax * hw, cy + hh, cz + az * hw, cx - ax * hw, cy + hh, cz - az * hw);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v1); for (let i = 0; i < 4; i++) nor.push(nx, 0, nz); idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  const back = (cx, cy, cz, ax, az, w, h, off) => quad(cx + az * off, cy, cz - ax * off, -ax, -az, w, h, 0.52, 0.02, 0.98, 0.48);
+  const pole = (x, z, h) => { const b = ppos.length / 3, s = 0.045, y0 = CH, y1 = CH + h;
+    for (const [dx, dz] of [[-s, -s], [s, -s], [s, s], [-s, s]]) ppos.push(x + dx, y0, z + dz, x + dx, y1, z + dz);
+    for (let i = 0; i < 4; i++) { const a = b + i * 2, c = b + ((i + 1) % 4) * 2; pidx.push(a, c, a + 1, a + 1, c, c + 1); }
+    boxes.push({ x0: x - 0.12, z0: z - 0.12, x1: x + 0.12, z1: z + 0.12, h: h, kind: 'p209sign', nofit: true, x, z }); };
+  const nameUV = (k) => { const v1 = 1 - k * 64 / 1024, v0 = v1 - 64 / 1024; return [0, v0, 0.5, v1]; };
+  const sqUV = (k) => { const x0 = 0.5 + (k % 2) * 0.25, y0 = 1 - (Math.floor(k / 2) + 1) * 0.25; return [x0 + 0.004, y0 + 0.004, x0 + 0.246, y0 + 0.246]; };
+  const eName = new Map(); cityE.forEach((e, i) => eName.set(e, Math.floor(r() * P209_NAMES.length)));
+  let nS = 0;
+  // Strassennamen an Kreuzungen: Mast rechts vor der Kreuzung, zwei Schilder ueber Kreuz
+  const doneN = new Set();
+  for (const e of cityE) { if (e.s1 - e.s0 < 24) continue;
+    for (const end of [0, 1]) { const n = end ? e.b : e.a; if (!n || !n.arms || n.arms.length < 3 || doneN.has(n)) continue;
+      const s = end ? e.s1 - 5.5 : e.s0 + 5.5, p = plAt(e.pts, e.cum, s), dir = end ? 1 : -1, dx = p[2] * dir, dz = p[3] * dir, rx = -dz, rz = dx, off = e.hw + 2.4;
+      const x = p[0] + rx * off, z = p[1] + rz * off;
+      if (!p209Free(boxes, x, z, 0.7) || !p209Clear(clr, x, z)) continue;
+      doneN.add(n); pole(x, z, 3.15);
+      const o = cityE.find(q => q !== e && (q.a === n || q.b === n)) || e;
+      const [a0, b0, a1, b1] = nameUV(eName.get(e)), [c0, d0, c1, d1] = nameUV(eName.get(o));
+      quad(x, CH + 2.95, z, dx, dz, 1.15, 0.15, a0, b0, a1, b1); quad(x, CH + 2.95, z, -dx, -dz, 1.15, 0.15, a0, b0, a1, b1);
+      quad(x, CH + 2.75, z, rx, rz, 1.15, 0.15, c0, d0, c1, d1); quad(x, CH + 2.75, z, -rx, -rz, 1.15, 0.15, c0, d0, c1, d1);
+      nS++; } }
+  // weitere Schilder an Strassenabschnitten: Vorfahrt achten (schmale Strasse vor breiter), Ueberweg, Parken, Halteverbot
+  for (const e of cityE) { const L = e.s1 - e.s0; if (L < 34) continue;
+    for (const end of [0, 1]) {
+      const n = end ? e.b : e.a; if (!n || !n.arms || n.arms.length < 3) continue;
+      const other = cityE.filter(q => q !== e && (q.a === n || q.b === n)), wider = other.some(q => q.hw > e.hw + 0.5);
+      let type = wider ? 0 : (r() < 0.35 ? 1 : -1); if (type < 0) continue;
+      const s = end ? e.s1 - 10.5 : e.s0 + 10.5, p = plAt(e.pts, e.cum, s), dir = end ? 1 : -1, dx = p[2] * dir, dz = p[3] * dir, rx = -dz, rz = dx, off = e.hw + 0.55;
+      const x = p[0] + rx * off, z = p[1] + rz * off;
+      if (busStops.some(b => Math.hypot(b.x - x, b.z - z) < 6) || !p209Free(boxes, x, z, 0.6) || !p209Clear(clr, x, z)) continue;
+      pole(x, z, 2.6); const [u0, v0, u1, v1] = sqUV(type);
+      quad(x - dx * 0.06, CH + 2.3, z - dz * 0.06, rx, rz, 0.62, 0.62, u0, v0, u1, v1); back(x - dx * 0.06, CH + 2.3, z - dz * 0.06, rx, rz, 0.62, 0.62, 0.012); nS++; }
+    if (r() < 0.45) { const type = e.hw < 6.5 ? 2 : 3, side = r() < 0.5 ? 1 : -1, s = e.s0 + L * (0.35 + r() * 0.3), p = plAt(e.pts, e.cum, s), rx = p[3] * side, rz = -p[2] * side, off = e.hw + 0.55;
+      const x = p[0] + rx * off, z = p[1] + rz * off, dx = -rz * side, dz = rx * side;
+      if (!busStops.some(b => Math.hypot(b.x - x, b.z - z) < 6) && p209Free(boxes, x, z, 0.6) && p209Clear(clr, x, z)) {
+        pole(x, z, 2.6); const [u0, v0, u1, v1] = sqUV(type), fx = p[2] * side, fz = p[3] * side;
+        quad(x, CH + 2.3, z, -fz, fx, 0.58, 0.58, u0, v0, u1, v1); quad(x, CH + 2.3, z, fz, -fx, 0.58, 0.58, u0, v0, u1, v1); nS++; } }
+  }
+  if (pos.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: p209Atlas(), roughness: 0.45, metalness: 0.1 }));
+    m.castShadow = true; m.receiveShadow = true; group.add(m);
+    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(ppos, 3)); pg.setIndex(pidx); pg.computeVertexNormals();
+    const pm = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ color: srgb('#a3a9ad'), roughness: 0.4, metalness: 0.7 })); pm.castShadow = true; group.add(pm);
+    P209.signMesh = [m, pm];
+  }
+  P209.signs = nS;
+}
+// Pfuetzen: nur sichtbar, wenn die Strasse nass ist (vorher dunkle Flecken bei Sonne)
+function p209Tick() {
+  if (P209.off || typeof city === 'undefined' || !city || !city.group) return;
+  if (P209.puddle === null) { P209.puddle = false;
+    city.group.traverse(o => { const m = o.material; if (!P209.puddle && o.isMesh && m && !Array.isArray(m) && m.transparent && m.metalness === 1 && m.roughness <= 0.031 && Math.abs(m.opacity - 0.8) < 0.01) P209.puddle = o; }); }
+  const p = P209.puddle; if (!p) return;
+  const w = Math.min(1, Math.max(0, (typeof P195 !== 'undefined' && P195.wet) || 0)), op = 0.8 * Math.min(1, w * 1.4);
+  p.material.opacity = op; p.visible = op > 0.02;
+}
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
   if (!P190.init) p190Init();
@@ -10086,6 +10253,148 @@ function p197Traffic(c, dt, wm, wb) {
   wb.multiplyMatrices(wm, _p197M);
   return c.v > 0.3 ? Math.max(-0.55, Math.min(0.55, Math.atan(yr * 2.7 / Math.max(c.v, 0.5)))) : (c.p197st || 0) * 0.98;
 }
+// ---------------------------------------------------------------------------
+// p206 (v1.0.97): Welt lebendiger
+//  - Wind: Baumkronen, Nadelbaeume, Palmen, Bueche und Farne wiegen sich im Wind (Boeen laufen ueber die
+//    Stadt, Blaetter flattern), bei Regen staerker. Laeuft komplett im Vertex-Shader, keine Kosten auf der CPU.
+//    Schatten wiegen mit (eigenes Tiefenmaterial).
+//  - Blinker im Verkehr: NPC-Autos blinken ca. 35 m vor dem Abbiegen und waehrend des Abbiegens,
+//    nach einem Unfall Warnblinker. Ein Draw Call fuer Lampen, einer fuer den Lichtschein.
+// Debug: __apexDebug.P206 (wind = false schaltet Wind ab, blink = false die Blinker, A = Ausschlag in m).
+// ---------------------------------------------------------------------------
+const P206 = { wind: true, blink: true, A: 0.2, F: 0.035, H: 7, t: 0, scan: 0, nScan: 0, mats: new Set(), err: null,
+  U: { uWT: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0.35) }, uWA: { value: 0.2 }, uWH: { value: 7 }, uWF: { value: 0.035 } },
+  U2: { uWT: null, uWind: null, uWA: { value: 0.07 }, uWH: { value: 1.2 }, uWF: { value: 0.02 } },   // Bueche, Farne, Gras: niedrig
+  SM: /(fern|grass|boxwood|bush|busch|hedge|hecke|shrub)/i,
+  RX: /(leaf|leaves|laub|blatt|pine|fern|grass_dry|foliage|boxwood|palm|frond|hedge|bush|busch|hecke|crown|krone|ivy|shrub)/i,
+  NO: /(trunk|bark|stamm|indoor|planter|pot\b|topf|ceramic|canopy|ground|drivethru|marble|floor|tile|concrete|stone|metal|(?<!box)wood|soil|erde)/i, bl: null };
+P206.U2.uWT = P206.U.uWT; P206.U2.uWind = P206.U.uWind;
+const P206_VS = `
+vec4 p206l = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+p206l = instanceMatrix * p206l; vec3 p206o = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+#else
+vec3 p206o = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+#endif
+vec4 p206w = modelMatrix * p206l;
+float p206h = clamp((p206w.y - p206o.y) / uWH, 0.0, 1.6);
+float p206ph = dot(p206o.xz, vec2(0.071, 0.049));
+float p206g = sin(uWT * 0.9 - p206ph) * 0.5 + 0.5;
+vec2 p206s = uWind * ((sin(uWT * 1.35 + p206ph * 3.1) * 0.55 + sin(uWT * 2.2 + p206ph * 5.3) * 0.25) * (0.5 + p206g) + 0.3 + 0.4 * p206g);
+float p206f = sin(uWT * 7.3 + dot(p206w.xyz, vec3(1.7, 2.3, 1.9))) * uWF * (0.6 + p206g);
+p206w.xz += p206s * uWA * p206h * p206h + p206f * p206h * vec2(0.7, 0.5); p206w.y += p206f * 0.5 * p206h - dot(p206s, p206s) * uWA * 0.08 * p206h * p206h;
+vec4 mvPosition = viewMatrix * p206w;
+gl_Position = projectionMatrix * mvPosition;
+`;
+function p206Patch(m, small) {
+  if (!m || m.userData.p206w || !(m.isMeshLambertMaterial || m.isMeshStandardMaterial || m.isMeshPhongMaterial || m.isMeshDepthMaterial || m.isMeshBasicMaterial)) return false;
+  m.userData.p206w = small ? 2 : 1; P206.mats.add(m); const U = small ? P206.U2 : P206.U;
+  const prev = m.onBeforeCompile, prevKey = Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey') ? m.customProgramCacheKey : null;
+  m.onBeforeCompile = function (sh, r) {
+    if (prev) prev.call(this, sh, r);
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uWT; uniform vec2 uWind; uniform float uWA; uniform float uWH; uniform float uWF;')
+      .replace('#include <project_vertex>', P206_VS);
+  };
+  m.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : (prev ? prev.toString() : '')) + '|p206w'; };
+  m.needsUpdate = true; return true;
+}
+function p206Mesh(o) {
+  const mats = Array.isArray(o.material) ? o.material : [o.material], all = !!o.userData.p206w;
+  let any = false; for (const m of mats) { if (!m || P206.NO.test(m.name || '') || !(all || P206.RX.test(m.name || ''))) continue; any = p206Patch(m, o.userData.p206w === 2 || P206.SM.test(m.name || '')) || any || !!m.userData.p206w; }
+  if (any && o.castShadow) {   // Schatten wiegen mit
+    const cd = o.customDepthMaterial;
+    const sm = mats[0] && mats[0].userData.p206w === 2;
+    if (cd) p206Patch(cd, sm);
+    else { const m0 = mats[0]; const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m0 && m0.map && m0.alphaTest > 0 ? m0.map : null, alphaTest: m0 && m0.alphaTest || 0 }); p206Patch(d, sm); o.customDepthMaterial = d; }
+  }
+  return any;
+}
+function p206Want(o) {
+  if (!o.isMesh || o.isSkinnedMesh) return false;
+  if (o.userData.p206w) return true;
+  const mats = Array.isArray(o.material) ? o.material : [o.material];
+  for (const m of mats) { if (!m) continue; const n = (m.name || '') + ' ' + (o.name || '');
+    if (P206.RX.test(m.name || '') && !P206.NO.test(n)) return true; }
+  return false;
+}
+function p206Scan() {
+  const mark = a => { if (a && a[1]) a[1].userData.p206w = 1; };
+  if (typeof city !== 'undefined' && city && city.props) mark(city.props.tree);
+  if (MODELS.trackTrees) mark(MODELS.trackTrees);
+  if (typeof city !== 'undefined' && city && city.p206b) for (const im of city.p206b) im.userData.p206w = 2;
+  let n = 0;
+  scene.traverse(o => { if (p206Want(o) && p206Mesh(o)) n++; });
+  P206.nScan = n;
+}
+function p206Tick(dt) {
+  if (!dt || dt > 0.25) dt = 0.016;
+  P206.t += dt; P206.scan -= dt;
+  if (P206.scan <= 0) { P206.scan = P206.t < 90 ? 3 : 12; try { p206Scan(); } catch (e) { P206.err = e; console.error(e); } }
+  const U = P206.U, r = typeof P195 !== 'undefined' ? (P195.r || 0) : 0;
+  U.uWT.value = P206.t;
+  U.uWA.value = P206.wind ? P206.A * (1 + 1.3 * r) : 0; U.uWF.value = P206.wind ? P206.F * (1 + 1.5 * r) : 0; U.uWH.value = P206.H;
+  const U2 = P206.U2; U2.uWA.value = P206.wind ? 0.07 * (1 + 1.3 * r) : 0; U2.uWF.value = P206.wind ? 0.02 * (1 + 1.5 * r) : 0;
+  const a = 0.6 + Math.sin(P206.t * 0.021) * 0.35; U.uWind.value.set(Math.cos(a), Math.sin(a));   // Windrichtung dreht langsam
+}
+// ---- Blinker im Verkehr ----
+function p206Dims(c) {   // halbe Breite, Front, Heck, Hoehe der Leuchten (Fahrzeug-Koordinaten, +z vorne)
+  const vk = c.old ? c.vk : c.pickup ? '__pk' : '__gen';
+  const D = P206.dims || (P206.dims = {});
+  if (D[vk]) return D[vk];
+  let d = [0.82, 2.13, -2.15, 0.78];
+  try {
+    const parts = c.old ? NPC_VAR[c.vk] : c.pickup ? NPC_PICKUP : null;
+    if (parts && parts.length) { const b = new THREE.Box3(), t = new THREE.Box3();
+      for (const p of parts) { if (!p.geo) continue; if (!p.geo.boundingBox) p.geo.computeBoundingBox(); t.copy(p.geo.boundingBox); if (isFinite(t.min.x)) b.union(t); }
+      if (isFinite(b.min.x) && b.max.z - b.min.z > 2.5) d = [Math.min(1.1, b.max.x - 0.12), b.max.z - 0.06, b.min.z + 0.06, b.min.y + (b.max.y - b.min.y) * 0.42]; }
+  } catch (e) { }
+  return (D[vk] = d);
+}
+function p206BlinkInit(T) {
+  const N = T.cars.length * 4;
+  const lg = new THREE.BoxGeometry(0.14, 0.08, 0.06);
+  const lamps = new THREE.InstancedMesh(lg, new THREE.MeshBasicMaterial({ color: srgb('#ffa21a'), toneMapped: false }), N);
+  const gq = new GeoBuilder(); gq.quad([-0.38, -0.3, 0], [0.38, -0.3, 0], [0.38, 0.3, 0], [-0.38, 0.3, 0], [0, 0, 1], [0, 0, 1, 1]);
+  gq.quad([0, -0.3, -0.38], [0, -0.3, 0.38], [0, 0.3, 0.38], [0, 0.3, -0.38], [1, 0, 0], [0, 0, 1, 1]);
+  const glow = new THREE.InstancedMesh(gq.build(), new THREE.MeshBasicMaterial({ map: glowTexture(), color: srgb('#ff8a10'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false }), N);
+  glow.renderOrder = 4;
+  for (const im of [lamps, glow]) { im.frustumCulled = false; for (let k = 0; k < N; k++) im.setMatrixAt(k, ZERO_M); im.instanceMatrix.needsUpdate = true; T.body.parent.add(im); }
+  P206.bl = { lamps, glow, N, m: new THREE.Matrix4(), o: new THREE.Matrix4(), p: new THREE.Vector3() };
+}
+function p206TurnSide(c) {   // +1 = links, -1 = rechts, 0 = geradeaus
+  const nx = c.next; if (!nx || !nx.e) return 0;
+  if (c.p206n === nx) return c.p206s;
+  let s = 0;
+  try { const n = c.dir > 0 ? c.e.b : c.e.a;
+    if (!(n && n.ra) && nx.dev > 2.6) s = 1;   // Wenden: links blinken
+    else if (!(n && n.ra) && nx.dev > 0.35) { const P0 = trLane(c.e, c.dir, trStopS(c.e, c.dir)), P2 = trLane(nx.e, nx.dir, trStartS(nx.e, nx.dir));
+      const cr = P0[2] * P2[3] - P0[3] * P2[2]; s = cr < 0 ? 1 : -1; } } catch (e) { s = 0; }
+  c.p206n = nx; c.p206s = s; return s;
+}
+function p206Blink(T, c, k, wb) {
+  const time = P206.t;
+  if (!P206.blink) return;
+  if (!P206.bl) p206BlinkInit(T);
+  const B = P206.bl; if (k * 4 + 3 >= B.N) return;
+  let side = 0;
+  if (!c.wreck) {
+    if (c.crash > 0) side = 2;
+    else if (c.mode === 'turn') side = c.p206t || 0;
+    else { const s = p206TurnSide(c), dist = (trStopS(c.e, c.dir) - c.s) * c.dir; side = s && dist < 38 ? s : 0; c.p206t = side; }
+    if (c.mode === 'lane' && side === 0) c.p206t = 0;
+  }
+  const on = side !== 0 && ((time * 1.45 + (k % 5) * 0.11) % 1) < 0.52;
+  const d = on ? p206Dims(c) : null;
+  for (let i = 0; i < 4; i++) {
+    const left = i < 2, idx = k * 4 + i;
+    if (!on || !(side === 2 || (side === 1) === left)) { B.lamps.setMatrixAt(idx, ZERO_M); B.glow.setMatrixAt(idx, ZERO_M); continue; }
+    const front = i % 2 === 0, x = (left ? 1 : -1) * d[0], z = front ? d[1] : d[2];
+    B.o.makeTranslation(x, d[3], z); B.m.multiplyMatrices(wb, B.o);
+    B.lamps.setMatrixAt(idx, B.m); B.glow.setMatrixAt(idx, B.m);
+  }
+}
+function p206BlinkDone() { if (P206.bl) { P206.bl.lamps.instanceMatrix.needsUpdate = true; P206.bl.glow.instanceMatrix.needsUpdate = true; } }
 // Supermarkt (Modell): Laden hinten, Parkplatz vorne zur Strasse (+z lokal), Grundplatte 44 x 44 m
 const MARKET_MODEL = {
   boxes: [[-11.3, -16.3, 11.3, -15.9, 5.4, true], [-11.3, -16.3, -10.9, 0.2, 5.4, true], [10.9, -16.3, 11.3, 0.2, 5.4, true], [-11.3, -0.2, -2.3, 0.2, 5.4, true], [2.3, -0.2, 11.3, 0.2, 5.4, true],
@@ -10241,7 +10550,7 @@ function applyStreetModels(id, src) {
   } else if (id === 'bin') {
     city.props.bin = swapInstances(city.props.bin, mergeParts(modelParts(src, null, null)), 0);
   } else if (id === 'bush' && city.bushes) {
-    const ims = swapInstances([city.bushes], modelParts(src, null, new THREE.Matrix4().makeScale(0.8, 0.8, 0.8)), 0);
+    const ims = swapInstances([city.bushes], modelParts(src, null, new THREE.Matrix4().makeScale(0.8, 0.8, 0.8)), 0); city.p206b = ims;
     for (const im of ims) if (im.material.map) { im.material.alphaTest = Math.max(im.material.alphaTest || 0, 0.4); im.material.side = THREE.DoubleSide; }
   }
 }
@@ -11117,7 +11426,7 @@ function buildCountry(group, boxes, env) {
     const pineG = new THREE.ConeGeometry(2.3, 7.5, 7); pineG.translate(0, 5.6, 0);
     const MAX = 2600, trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: srgb('#5b4632') }), MAX);
     const crowns = new THREE.InstancedMesh(crownG, new THREE.MeshLambertMaterial({ color: 0xffffff, }), MAX);
-    const pines = new THREE.InstancedMesh(pineG, new THREE.MeshLambertMaterial({ color: 0xffffff, }), MAX);
+    const pines = new THREE.InstancedMesh(pineG, new THREE.MeshLambertMaterial({ color: 0xffffff, }), MAX); crowns.userData.p206w = pines.userData.p206w = 1;
     const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
     let nt = 0, nc = 0, np = 0;
     const farmNear = (x, z) => FARMS.some(([id]) => { const n = RN.idx[id]; return n && Math.hypot(n.x - x, n.z - z) < 45; });
@@ -12117,7 +12426,7 @@ function buildCity() {
   for (let i = 0; i < 46; i++) wetSpots.push([r2(), r2(), 0.03 + r2() * 0.1, 0.02 + r2() * 0.06, r2() * 3]);
   for (let i = 0; i < 26; i++) { const pts = [[r2(), r2()]]; for (let k = 0; k < 6; k++) { const [x, y] = pts[pts.length - 1]; pts.push([x + (r2() - 0.5) * 0.12, y + (r2() - 0.5) * 0.12]); } cracks.push(pts); }
   const paintAsph = (g, s, rough) => {   // gleiche Muster fuer Farbe und Rauheit (Pfuetzenflecken = glatt)
-    for (const [x, y, a, b, rot] of wetSpots) { g.fillStyle = rough ? 'rgba(0,0,0,0.4)' : 'rgba(12,12,14,0.08)'; g.beginPath(); g.ellipse(x * s, y * s, a * s, b * s, rot, 0, 7); g.fill(); }
+    for (const [x, y, a, b, rot] of wetSpots) { g.fillStyle = rough ? 'rgba(0,0,0,0.12)' : 'rgba(12,12,14,0.04)'; g.beginPath(); g.ellipse(x * s, y * s, a * s, b * s, rot, 0, 7); g.fill(); }
     g.strokeStyle = rough ? 'rgba(255,255,255,0.6)' : 'rgba(10,10,12,0.55)'; g.lineWidth = s / 512 * 1.6;
     for (const pts of cracks) { g.beginPath(); pts.forEach(([x, y], k) => k ? g.lineTo(x * s, y * s) : g.moveTo(x * s, y * s)); g.stroke(); }
     if (!rough) { g.fillStyle = 'rgba(20,20,24,0.22)'; g.fillRect(s * 0.62, s * 0.1, s * 0.22, s * 0.14); g.fillRect(s * 0.08, s * 0.7, s * 0.12, s * 0.2); }   // Flicken
@@ -12800,7 +13109,7 @@ function buildCity() {
     crowns.setColorAt(k, srgb(['#3f6b34', '#4d7a3a', '#365e2e', '#5a7f3c'][k % 4]));
     boxes.push({ x0: x - 0.3, z0: z - 0.3, x1: x + 0.3, z1: z + 0.3, h: 3, kind: 'tree', idx: k, x, z });
   });
-  trunks.castShadow = crowns.castShadow = true; group.add(trunks, crowns);
+  trunks.castShadow = crowns.castShadow = true; crowns.userData.p206w = 1; group.add(trunks, crowns);
 
   // Muelleimer (kippen um) neben jeder zweiten Laterne, Buesche in Pflanzkuebeln und als Hecken in den Parks
   const binG = new THREE.CylinderGeometry(0.3, 0.26, 0.95, 10); binG.translate(0, 0.475, 0);
@@ -12891,6 +13200,7 @@ function buildCity() {
   p187Setup(group, boxes, floors, shops);
   try { p203Setup(group, boxes); } catch (e) { console.error(e); P203.on = false; }   // p203 Nachtclub
   p178Setup(group, boxes, floors, shops);
+  try { p209Setup(group, boxes, busStops, [autoW && autoW.clear, MARKET_MODEL.clearW, tuneW && tuneW.clear, paintW && paintW.clear]); } catch (e) { P209.err = e; console.error(e); }   // p209 Palmen + Schilder
 
   // Verkehr und Fussgaenger
   const traffic = makeTraffic(group, r, env);
@@ -13589,6 +13899,7 @@ function updateTraffic(dt, time) {
     if (T.pk) for (const im of T.pk) im.setMatrixAt(k, c.pickup && !c.old && !c.wreck ? wb : ZERO_M);
     if (c.old && T.old) for (const im of T.old) if (im.userData.vk === c.vk) im.setMatrixAt(c.oi, c.wreck ? ZERO_M : wb);
     T.body.setMatrixAt(k, box); T.hood.setMatrixAt(k, box); T.cabin.setMatrixAt(k, box); T.heads.setMatrixAt(k, box); T.tails.setMatrixAt(k, box);
+    try { p206Blink(T, c, k, wb); } catch (e) { P206.blink = false; P206.err = e; console.error(e); }
     p198TrafficAo(T, k, c.wreck ? ZERO_M : wm);   // p198
     if (c.wreck) { T.rearGlow.setMatrixAt(k, ZERO_M); T.frontGlow.setMatrixAt(k, ZERO_M); for (let w = 0; w < 4; w++) T.tires.setMatrixAt(k * 4 + w, ZERO_M); return; }
     T.tails.setColorAt(k, c.braking || c.v < 0.2 ? TAIL_ON : TAIL_OFF);
@@ -13600,7 +13911,7 @@ function updateTraffic(dt, time) {
   });
   for (const m of [T.body, T.hood, T.cabin, T.tires, T.tails, T.heads, T.rearGlow, T.frontGlow, ...(T.pk || []), ...(T.old || [])]) m.instanceMatrix.needsUpdate = true;
   if (T.ao) T.ao.instanceMatrix.needsUpdate = true;   // p198
-  T.tails.instanceColor.needsUpdate = true; T.rearGlow.instanceColor.needsUpdate = true;
+  T.tails.instanceColor.needsUpdate = true; T.rearGlow.instanceColor.needsUpdate = true; p206BlinkDone();
 }
 
 // ---------------------------------------------------------------------------
@@ -19768,7 +20079,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -19891,7 +20202,7 @@ function frameBody(now) {
   for (const w of wheels) { if (w.front) w.steer.rotation.y = -delta; w.spin.rotation.x = st.spin * P.wheelR / w.r; }
   steerWheel3D.rotation.z = -st.steer * 2.4;
   if (tailLightMat) tailLightMat.emissiveIntensity = st.brakeLight ? 2.2 : 0.5;
-  updateCarFx(dtReal); afterPlungeFx(); p173Tick(dtReal); try { p197Tick(dtReal); } catch (e) { console.error(e); } try { hgTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { tkTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { p193Tick(dtReal); } catch (e) { console.error(e); } try { jtTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { p181Tick(dtReal); } catch (e) { console.error(e); } try { ncTick(dtReal); } catch (e) { console.error(e); }
+  updateCarFx(dtReal); afterPlungeFx(); p173Tick(dtReal); try { p197Tick(dtReal); } catch (e) { console.error(e); } try { p206Tick(dtReal); } catch (e) { P206.err = e; console.error(e); } try { hgTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { tkTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { p193Tick(dtReal); } catch (e) { console.error(e); } try { jtTick(Math.min(dtReal, 0.05)); } catch (e) { console.error(e); } try { p181Tick(dtReal); } catch (e) { console.error(e); } try { ncTick(dtReal); } catch (e) { console.error(e); }
   if (mapId === 'city' && city) {
     if (PLUNGE.debris.length || PLUNGE.rings.length) updatePlungeFx(Math.min(dtReal, 0.05));
     simTime += dtReal;
@@ -19932,6 +20243,7 @@ function frameBody(now) {
   try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
   try { p205Tick(dtReal); } catch (e) { console.error(e); }   // p205 Spiegelbild + Details
   try { p207Tick(); } catch (e) { console.error(e); }   // p207 echte Spiegelung im Autolack
+  try { p209Tick(); } catch (e) { console.error(e); }   // p209 Pfuetzen nur bei Naesse
   p204Render();   // p204 Nebel (ruft p200Render -> p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
