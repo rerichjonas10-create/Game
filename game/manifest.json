@@ -1,7 +1,7 @@
 {
  "game": "apex-horizon",
  "version": "1.0.95",
- "built": "2026-12-08T15:12:37Z",
+ "built": "2026-12-08T15:12:57Z",
  "files": {
   "apex-horizon.html": {
    "size": 16409656,
@@ -146,6 +146,10 @@
   "jet-viola.txt": {
    "size": 596080,
    "sha256": "4c2bd6ad7d9388e43f2dfa41ca276418cc9b56cb434015af6357d7787e767608"
+  },
+  "jungle.txt": {
+   "size": 1095584,
+   "sha256": "cd375541cb9bd46c3f9f370bea23ee63f1ce42242d9322d0e9f1d8b7060441b5"
   },
   "lack.txt": {
    "size": 329724,
