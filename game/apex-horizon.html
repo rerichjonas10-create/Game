@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.93 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.94 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1553,6 +1553,7 @@ function p195Indoor() {   // grobe Pruefung: Keller, Tiefgarage, Hochhaus, unter
       if (typeof aurInside === 'function' && aurInside(W.x, W.z, W.y)) return true;
       if (typeof kelZone === 'function' && kelZone()) return true;
       if (typeof towerZone === 'function' && towerZone()) return true;
+      if (typeof p203In === 'function' && p203In()) return true;
     }
   } catch (e) {}
   return false;
@@ -2228,6 +2229,414 @@ function p201Tick(dt) {
     p201Col(dt); p201Ev(dt); p201CbUi();
     if (P201.dirty && P201.t > (P201.saveT || 0)) { P201.dirty = false; P201.saveT = P201.t + 2; writeSave(); p201LvUi(); }
   } catch (e) { P201.on = false; P201.err = String(e && e.stack || e); console.error('p201 aus:', e); }
+}
+// ---- web/p203-club.js (p203) ----
+// Nachtclub "NACHTFALTER" in der Suedstadt an der Restaurantstrasse (neben Yakitori Hanami), begehbar:
+//  - aussen: Neonschild, Vordach, roter Teppich mit Absperrung, Tuersteher, Warteschlange
+//  - innen: Bar mit Getraenkekarte, Tanzflaeche mit LED-Boden, Lichtkegeln, Lasern und Discokugel, Buehne mit Taenzerinnen + DJ,
+//    LED-Wand, VIP-Bereich mit Sofas (Seil + VIP-Tuersteher), eigene Musik (WebAudio, 3 Stile, draussen gedaempft)
+//  - Spielnutzen: Eintritt 20 EUR, VIP-Band 150 EUR, Getraenke (Leben/schneller rennen), Runde fuer alle, Musikwunsch, selbst tanzen,
+//    Club kaufen (250.000 EUR): Gewinn 1.500 EUR alle 2 Minuten aufs Konto, Eintritt/VIP/Getraenke frei.
+// Alles prozedural (keine Zusatzdatei). Spaeter eigene Modelle: P203.model = { data: '<script-id>', ... } siehe p203Model().
+// Lage: FRONT (ox, oz, yaw) = Mitte der Strassenseite, lokal +z zeigt zur Strasse, Gebaeude lokal x -17..17, z -23..-2.5.
+// Speicher: SAVE.data.p203 = { own, t, earned }.
+const P203 = {
+  f: [-124.6, 180.7, 3.005], name: 'NACHTFALTER', fee: 20, vip: 150, price: 250000, inc: 1500, PAY_EVERY: 120,
+  on: false, g: null, gin: null, gout: null, y: 0, yOk: false, boxes: {}, persons: [], pass: 0, vipPass: 0, t: 0, beat: 0, style: 0,
+  dance: false, danceT: 0, xpT: 0, cheer: 0, menu: '', doorA: 0, au: null, err: null,
+  STYLES: [{ n: 'House', bpm: 124 }, { n: 'Techno', bpm: 132 }, { n: 'Hip-Hop', bpm: 94 }],
+  DRINKS: [['cola', 'Cola', 4, 5, 0], ['wasser', 'Wasser', 3, 5, 0], ['energy', 'Energy-Drink', 6, 5, 40], ['mojito', 'Mojito (alkoholfrei)', 9, 10, 0],
+    ['neon', 'Neon-Cocktail (alkoholfrei, leuchtet)', 12, 15, 30], ['runde', 'Runde für alle', 80, 10, 0]],
+  VIPSVC: [['sekt', 'Prickel-Flasche (alkoholfrei)', 25, 0], ['obst', 'Obstplatte', 30, 0], ['shake', 'VIP-Shake', 15, 45]],
+};
+function p203Loc(x, z) { const [ox, oz, yaw] = P203.f, c = Math.cos(yaw), s = Math.sin(yaw), dx = x - ox, dz = z - oz; return [dx * c - dz * s, dx * s + dz * c]; }
+function p203W(lx, lz) { const [ox, oz, yaw] = P203.f; return modelPoint(ox, oz, yaw, lx, lz); }
+function p203S() { const d = SAVE.data; if (!d.p203 || typeof d.p203 !== 'object') d.p203 = { own: false, t: 0, earned: 0 }; return d.p203; }
+function p203Own() { try { return !!p203S().own; } catch (e) { return false; } }
+function p203Allowed() { return p203Own() || P203.pass > P203.t || P203.vipPass > P203.t; }
+function p203Vip() { return p203Own() || P203.vipPass > P203.t; }
+function p203Reserve(placed) { const [ox, oz, yaw] = P203.f; placed.push(rectCorners(ox, oz, yaw, -18, -24.5, 18, 0.3)); }
+// zu Fuss im Club (innen)
+function p203In() {
+  if (!P203.on || !onFoot || mapId !== 'city') return false;
+  const [lx, lz] = p203Loc(W.x, W.z); return lx > -16.75 && lx < 16.75 && lz > -22.75 && lz < -2.6 && W.y < P203.y + 5;
+}
+function p203Near(d) { const [ox, oz] = p203W(0, -12); const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z; return Math.hypot(px - ox, pz - oz) < d; }
+
+// ---------- Bau ----------
+function p203Setup(group, boxes) {
+  P203.on = false; P203.persons.length = 0; P203.yOk = false; P203.boxes = {};
+  const [ox, oz, yaw] = P203.f, G = new THREE.Group(); G.position.set(ox, CITY.CURB_H, oz); G.rotation.y = yaw; group.add(G); P203.g = G;
+  const gout = new THREE.Group(), gin = new THREE.Group(); G.add(gout); G.add(gin); P203.gout = gout; P203.gin = gin; gin.visible = false;
+  const L = (c, e) => { const m = new THREE.MeshLambertMaterial({ color: srgb(c) }); if (e) { m.emissive = srgb(c); m.emissiveIntensity = e; } return m; };
+  const N = (c) => new THREE.MeshBasicMaterial({ color: srgb(c) });   // Neon / Leuchtflaechen
+  const ADD = (c, o) => new THREE.MeshBasicMaterial({ color: srgb(c), transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const M = {
+    facade: L('#1d1824'), facade2: L('#2a2233'), roof: L('#121016'), inWall: L('#17121f', 0.15), floor: L('#0f0d13'), ceil: L('#09080c'),
+    wood: L('#3a2416'), top: L('#d9c8a8', 0.2), metal: L('#2a2c31'), gold: L('#d4a640', 0.35), red: L('#8e1022', 0.25), sofa: L('#5b1840', 0.2), sofa2: L('#3b0f2a'),
+    glass: new THREE.MeshLambertMaterial({ color: srgb('#0d1a24'), transparent: true, opacity: 0.75 }), black: L('#08080a'),
+    backlit: N('#5c3818'), pink: N('#ff3fb4'), cyan: N('#28e6ff'), purple: N('#a24bff'), amber: N('#ffb347'), white: N('#f4f0ff'),
+  };
+  // Kisten zusammenfassen (wenige Draw Calls)
+  const bag = new Map(), addBox = (par, mat, x0, y0, z0, x1, y1, z1, shadow) => { const k = mat.uuid + '|' + (par === gin ? 'i' : 'o') + (shadow ? 's' : ''); let e = bag.get(k); if (!e) { e = { par, mat, shadow, list: [] }; bag.set(k, e); } e.list.push([x0, y0, z0, x1, y1, z1]); };
+  const flush = () => { for (const e of bag.values()) { const P = [], Nn = [], I = []; let base = 0;
+      for (const [x0, y0, z0, x1, y1, z1] of e.list) { const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        const p = g.attributes.position.array, n = g.attributes.normal.array, ix = g.index.array; for (let i = 0; i < p.length; i++) { P.push(p[i]); Nn.push(n[i]); } for (let i = 0; i < ix.length; i++) I.push(ix[i] + base); base += p.length / 3; g.dispose(); }
+      const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); bg.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); bg.setIndex(I);
+      const m = new THREE.Mesh(bg, e.mat); m.castShadow = !!e.shadow; m.receiveShadow = true; e.par.add(m); } bag.clear(); };
+  const B = (lx0, lz0, lx1, lz1, h, ex) => { const b = Object.assign(obbBox(ox, oz, yaw, lx0, lz0, lx1, lz1), { h: CITY.CURB_H + h, b: true, nofit: true }, ex || {}); boxes.push(b); return b; };
+  const O = gout, I = gin;
+  // --- Huelle: Waende (aussen dunkel, innen Club-Farbe), Dach, Boden ---
+  const H = 8;
+  addBox(O, M.facade, -17, 0, -23, 17, H, -22.7, true); addBox(O, M.facade, -17, 0, -23, -16.7, H, -2.5, true); addBox(O, M.facade, 16.7, 0, -23, 17, H, -2.5, true);
+  addBox(O, M.facade2, -17, 0, -2.8, -1.4, H, -2.5, true); addBox(O, M.facade2, 1.4, 0, -2.8, 17, H, -2.5, true); addBox(O, M.facade2, -1.4, 2.75, -2.8, 1.4, H, -2.5, true);
+  addBox(O, M.roof, -17.2, H, -23.2, 17.2, H + 0.35, -2.3, true);
+  addBox(I, M.ceil, -16.7, H - 0.6, -22.7, 16.7, H - 0.5, -2.8); addBox(I, M.floor, -16.7, -0.02, -22.7, 16.7, 0.07, -2.8);
+  addBox(I, M.inWall, -16.69, 0, -22.69, 16.69, H - 0.6, -22.6); addBox(I, M.inWall, -16.69, 0, -22.69, -16.6, H - 0.6, -2.81); addBox(I, M.inWall, 16.6, 0, -22.69, 16.69, H - 0.6, -2.81);
+  addBox(I, M.inWall, -16.69, 0, -2.9, -1.4, H - 0.6, -2.81); addBox(I, M.inWall, 1.4, 0, -2.9, 16.69, H - 0.6, -2.81); addBox(I, M.inWall, -1.4, 2.75, -2.9, 1.4, H - 0.6, -2.81);
+  B(-17, -23, 17, -22.7, H); B(-17, -23, -16.7, -2.5, H); B(16.7, -23, 17, -2.5, H); B(-17, -2.8, -1.4, -2.5, H); B(1.4, -2.8, 17, -2.5, H);
+  // LED-Leisten innen (oben + unten) rundum
+  for (const [m, y] of [[M.cyan, 3.2], [M.pink, 0.12]]) { addBox(I, m, -16.6, y, -22.6, 16.6, y + 0.06, -22.55); addBox(I, m, -16.6, y, -22.6, -16.55, y + 0.06, -2.9); addBox(I, m, 16.55, y, -22.6, 16.6, y + 0.06, -2.9); }
+  // --- Fassade: Neonrahmen, Vordach, Teppich, Absperrung ---
+  addBox(O, M.pink, -17.05, H - 0.25, -2.48, 17.05, H - 0.1, -2.4); addBox(O, M.cyan, -17.05, 0.4, -2.48, -16.9, H - 0.25, -2.4); addBox(O, M.cyan, 16.9, 0.4, -2.48, 17.05, H - 0.25, -2.4);
+  for (const x of [-12, -8, 8, 12]) addBox(O, M.purple, x - 0.05, 0.6, -2.48, x + 0.05, 3.6, -2.42);
+  addBox(O, M.metal, -3.2, 3.0, -2.5, 3.2, 3.2, 0.2, true); addBox(O, M.amber, -3.0, 2.97, -2.3, 3.0, 3.0, 0.0); addBox(O, M.pink, -3.2, 3.05, 0.18, 3.2, 3.15, 0.24);
+  for (const x of [-3.05, 3.05]) addBox(O, M.metal, x - 0.06, 0, 0.0, x + 0.06, 3.0, 0.12, true);
+  addBox(O, M.red, -1.2, 0.0, -2.5, 1.2, 0.08, -0.1);
+  for (const x of [-1.6, 1.6]) { for (const z of [-2.2, -1.2, -0.2]) { addBox(O, M.gold, x - 0.04, 0, z - 0.04, x + 0.04, 0.95, z + 0.04); addBox(O, M.gold, x - 0.07, 0.95, z - 0.07, x + 0.07, 1.02, z + 0.07); }
+    addBox(O, M.red, x - 0.025, 0.82, -2.2, x + 0.025, 0.87, -0.2); }
+  // Tuerfluegel (dunkles Glas), gehen auf, wenn man rein darf
+  const dg = new THREE.BoxGeometry(1.38, 2.7, 0.06); P203.doorL = new THREE.Mesh(dg, M.glass); P203.doorR = new THREE.Mesh(dg, M.glass);
+  P203.doorL.position.set(-0.7, 1.35, -2.65); P203.doorR.position.set(0.7, 1.35, -2.65); O.add(P203.doorL); O.add(P203.doorR);
+  // Neonschild: Schrift + Falter, mit Glow
+  { const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const g = cv.getContext('2d');
+    g.clearRect(0, 0, 1024, 256); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 118px Arial Black, Arial, sans-serif';
+    for (const [b, c] of [[34, '#ff3fb4'], [14, '#ff7ad0'], [0, '#ffe6f6']]) { g.shadowColor = '#ff3fb4'; g.shadowBlur = b; g.fillStyle = c; g.fillText(P203.name, 560, 132); }
+    // Falter (zwei Fluegelpaare) links
+    g.shadowBlur = 22; g.shadowColor = '#28e6ff'; g.strokeStyle = '#bff8ff'; g.lineWidth = 7;
+    for (const s of [-1, 1]) { g.beginPath(); g.ellipse(95 + s * 34, 100, 36, 50, s * -0.5, 0, 7); g.stroke(); g.beginPath(); g.ellipse(95 + s * 26, 170, 24, 30, s * 0.4, 0, 7); g.stroke(); }
+    g.beginPath(); g.moveTo(95, 70); g.lineTo(95, 195); g.stroke(); g.beginPath(); g.moveTo(95, 72); g.lineTo(78, 40); g.moveTo(95, 72); g.lineTo(112, 40); g.stroke();
+    const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+    const sm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(13, 3.25), sm); sign.position.set(0, 5.35, -2.36); O.add(sign); P203.sign = sm;
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(15, 4.6), ADD('#ff3fb4', 0.10)); halo.position.set(0, 5.35, -2.38); O.add(halo); P203.halo = halo.material;
+    addBox(O, M.black, -6.8, 3.6, -2.5, 6.8, 7.1, -2.42); }
+  // Schild ueber der Tuer "OPEN · 18 UHR BIS OPEN END" klein
+  { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 48; const g = cv.getContext('2d'); g.fillStyle = '#100c14'; g.fillRect(0, 0, 256, 48);
+    g.fillStyle = '#28e6ff'; g.font = '700 26px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('CLUB · BAR · VIP', 128, 25);
+    const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.48), new THREE.MeshBasicMaterial({ map: t })); m.position.set(0, 3.45, -2.4); O.add(m); }
+  // Tuer-Sperre (unsichtbar): nur ohne Eintritt
+  P203.boxes.gate = B(-1.4, -2.9, 1.4, -2.3, 3, { b: false });
+  // --- Bar (links) ---
+  addBox(I, M.wood, -13.6, 0, -18, -12.8, 1.08, -6, true); addBox(I, M.top, -13.75, 1.08, -18.1, -12.65, 1.14, -5.9); addBox(I, M.amber, -12.81, 0.15, -18, -12.78, 0.2, -6);
+  addBox(I, M.wood, -16.6, 0, -17.5, -15.95, 0.95, -6.5); addBox(I, M.amber, -15.97, 0.9, -17.4, -15.92, 0.95, -6.6); addBox(I, M.backlit, -16.62, 0.95, -17.5, -16.58, 2.7, -6.5); addBox(I, M.wood, -16.6, 2.6, -17.5, -15.9, 2.7, -6.5);
+  for (const y of [1.25, 1.75, 2.25]) addBox(I, M.metal, -16.6, y - 0.03, -17.4, -15.9, y, -6.6);
+  addBox(I, M.wood, -16.6, 0, -18.3, -12.8, 1.08, -18); addBox(I, M.wood, -16.6, 0, -6, -12.8, 1.08, -5.7);
+  B(-13.7, -18.3, -12.7, -5.7, 1.14); B(-16.7, -18.3, -12.7, -18, 1.1); B(-16.7, -6, -12.7, -5.7, 1.1); B(-16.7, -17.5, -16.0, -6.5, 2.7);
+  { const bt = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.05, 0.3, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }), 60); const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const C = ['#ff3fb4', '#28e6ff', '#ffb347', '#7dff7a', '#a24bff', '#f4f0ff']; let i = 0;
+    for (const y of [1.25, 1.75, 2.25]) for (let k = 0; k < 20; k++) { m4.makeTranslation(-16.25, y + 0.15, -17.1 + k * 0.53); bt.setMatrixAt(i, m4); bt.setColorAt(i, col.copy(srgb(C[(k + i) % C.length])).multiplyScalar(0.8)); i++; }
+    I.add(bt); }
+  { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const g = cv.getContext('2d'); g.fillStyle = '#0c0910'; g.fillRect(0, 0, 256, 64);
+    g.shadowColor = '#ffb347'; g.shadowBlur = 14; g.fillStyle = '#ffd08a'; g.font = '800 40px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('BAR', 128, 34);
+    const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicMaterial({ map: t })); m.position.set(-16.0, 3.3, -12); m.rotation.y = Math.PI / 2; I.add(m); }
+  P203.seats = [];
+  for (const z of [-17, -15.6, -8.4, -7]) { addBox(I, M.metal, -12.24, 0, z - 0.03, -12.16, 0.72, z + 0.03); addBox(I, M.red, -12.42, 0.72, z - 0.2, -11.98, 0.78, z + 0.2); P203.seats.push([-12.2, z, -Math.PI / 2, 0.76]); }
+  // --- Tanzflaeche (LED-Kacheln) ---
+  { const nx = 14, nz = 11, tm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.94, 0.04, 0.94), new THREE.MeshBasicMaterial({ color: 0xffffff }), nx * nz), m4 = new THREE.Matrix4(); let i = 0;
+    for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) { m4.makeTranslation(-8.5 + a, 0.09, -17 + b); tm.setMatrixAt(i, m4); tm.setColorAt(i, new THREE.Color(0x222222)); i++; }
+    I.add(tm); P203.tiles = tm; P203.tn = [nx, nz]; }
+  // --- Buehne + DJ + LED-Wand ---
+  addBox(I, M.black, -9, 0, -22.6, 5, 0.8, -19, true); addBox(I, M.pink, -9, 0.78, -19.04, 5, 0.82, -18.98); addBox(I, M.cyan, -9, 0.1, -19.02, 5, 0.14, -18.98);
+  B(-9, -22.7, 5, -19, 0.8);
+  addBox(I, M.metal, 1.4, 0.8, -21.6, 4.2, 1.85, -20.8, true); addBox(I, M.purple, 1.4, 1.0, -20.82, 4.2, 1.7, -20.78); addBox(I, M.black, 1.6, 1.85, -21.5, 2.5, 1.9, -20.9); addBox(I, M.black, 3.1, 1.85, -21.5, 4.0, 1.9, -20.9);
+  { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128; const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(14, 5.6), new THREE.MeshBasicMaterial({ map: t })); m.position.set(-2, 3.9, -22.55); I.add(m); P203.wall = { cv, g: cv.getContext('2d'), t, k: 0 }; }
+  for (const x of [-9.3, 5.3]) { addBox(I, M.metal, x - 0.5, 0, -22.4, x + 0.5, 1.6, -21.6, true); addBox(I, M.black, x - 0.38, 0.2, -21.62, x + 0.38, 1.4, -21.58); }
+  B(-9.85, -22.5, -8.75, -21.5, 1.6); B(4.75, -22.5, 5.85, -21.5, 1.6);
+  // --- VIP (rechts) ---
+  addBox(I, M.sofa2, 8.6, 0.0, -22.6, 16.6, 0.1, -6.1);
+  const rail = (x0, z0, x1, z1) => { addBox(I, M.glass, x0, 0, z0, x1, 1.0, z1); addBox(I, M.gold, x0 - 0.02, 1.0, z0 - 0.02, x1 + 0.02, 1.05, z1 + 0.02); B(x0 - 0.05, z0 - 0.05, x1 + 0.05, z1 + 0.05, 1.05); };
+  rail(8.45, -22.6, 8.55, -12.3); rail(8.45, -10.3, 8.55, -6.1); rail(8.45, -6.15, 16.6, -6.05);
+  for (const z of [-12.3, -10.3]) { addBox(I, M.gold, 8.42, 0, z - 0.06, 8.58, 1.15, z + 0.06); }
+  addBox(I, M.red, 8.47, 0.82, -12.25, 8.53, 0.87, -10.35); P203.vipRope = I.children[I.children.length - 1];
+  P203.boxes.vgate = B(8.3, -12.3, 8.7, -10.3, 1.1, { b: false });
+  addBox(I, M.sofa, 15.3, 0, -21.6, 16.6, 0.45, -7.0, true); addBox(I, M.sofa2, 16.2, 0.45, -21.6, 16.6, 1.1, -7.0); addBox(I, M.sofa, 9.2, 0, -22.6, 15.3, 0.45, -21.3, true); addBox(I, M.sofa2, 9.2, 0.45, -22.6, 15.3, 1.1, -22.2);
+  B(15.3, -21.6, 16.7, -7.0, 0.5); B(9.2, -22.7, 15.3, -21.3, 0.5);
+  for (const z of [-17, -11]) { addBox(I, M.black, 12.6, 0, z - 0.7, 14.0, 0.45, z + 0.7, true); addBox(I, M.pink, 12.58, 0.42, z - 0.72, 14.02, 0.46, z + 0.72); addBox(I, M.gold, 13.15, 0.45, z - 0.12, 13.45, 0.75, z + 0.12); B(12.6, z - 0.7, 14.0, z + 0.7, 0.5); }
+  for (const z of [-20, -18.6, -15.4, -14, -12, -10.6, -8.6]) P203.seats.push([15.75, z, -Math.PI / 2, 0.47]);
+  for (const x of [10.2, 11.7, 13.4]) P203.seats.push([x, -21.75, 0, 0.47]);
+  { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96; const g = cv.getContext('2d'); g.clearRect(0, 0, 256, 96); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '900 70px Arial'; for (const b of [26, 8, 0]) { g.shadowColor = '#ffd36a'; g.shadowBlur = b; g.fillStyle = b ? '#ffcf4a' : '#fff4d0'; g.fillText('VIP', 128, 50); }
+    const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+    m.position.set(12.4, 3.6, -22.55); I.add(m); }
+  // --- Licht-Show: Kegel, Laser, Discokugel ---
+  P203.cones = []; { const cg = new THREE.ConeGeometry(1.5, 6.4, 16, 1, true); cg.translate(0, -3.2, 0);
+    for (let k = 0; k < 6; k++) { const p = new THREE.Group(); p.position.set(-8 + (k % 3) * 6, H - 0.65, -15 + Math.floor(k / 3) * 6); I.add(p);
+      addBox(I, M.metal, p.position.x - 0.2, H - 0.75, p.position.z - 0.2, p.position.x + 0.2, H - 0.55, p.position.z + 0.2);
+      const c = new THREE.Mesh(cg, ADD('#ff3fb4', 0.09)); c.renderOrder = 6; p.add(c); P203.cones.push({ p, c, k }); } }
+  P203.lasers = []; { const lg = new THREE.BoxGeometry(0.025, 0.025, 16); lg.translate(0, 0, 8);
+    const lp = new THREE.Group(); lp.position.set(2.8, 2.2, -21.3); I.add(lp); P203.laserG = lp;
+    for (let k = 0; k < 7; k++) { const l = new THREE.Mesh(lg, ADD(k % 2 ? '#3dff6e' : '#ff2a4a', 0.55)); l.renderOrder = 7; lp.add(l); P203.lasers.push(l); } }
+  { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32; const g = cv.getContext('2d');
+    for (let a = 0; a < 16; a++) for (let b = 0; b < 8; b++) { const v = 120 + Math.floor(Math.random() * 135); g.fillStyle = 'rgb(' + v + ',' + v + ',' + (v + 10 > 255 ? 255 : v + 10) + ')'; g.fillRect(a * 4, b * 4, 3, 3); }
+    const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; t.magFilter = THREE.NearestFilter;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10), new THREE.MeshBasicMaterial({ map: t })); ball.position.set(-2, H - 1.6, -12); I.add(ball); P203.ball = ball;
+    addBox(I, M.metal, -2.01, H - 1.1, -12.01, -1.99, H - 0.6, -11.99); }
+  flush();
+  // --- Leute: Tuersteher, Schlange, Barkeeperin, DJ, Taenzerinnen, Gaeste, VIP ---
+  const mob = typeof P190_MOBILE !== 'undefined' && P190_MOBILE, rr = rng(2031);
+  const add = (kind, lx, lz, ly, ry, role, fig, inside) => { const person = makePerson(Math.floor(rr() * 4), rr); person.model.scale.setScalar(PERSON_SCALE * (0.96 + rr() * 0.08));
+    (inside ? I : O).add(person.root); person.root.position.set(lx, ly, lz); person.root.rotation.y = ry;
+    const e = { person, role, fig, lx, lz, ly, ry, ph: rr() * 6.28, sty: Math.floor(rr() * 3), sp: 0.9 + rr() * 0.2, inside }; P203.persons.push(e); return e; };
+  add(0, 2.4, -1.4, 0, 0, 'guard', 'marco', false);
+  add(0, 4.2, -0.9, 0, -Math.PI / 2, 'queue', 'lena', false); if (!mob) add(0, 5.1, -0.9, 0, -Math.PI / 2, 'queue', 'kevin', false);
+  add(0, -14.8, -12, 0, Math.PI / 2, 'bar', 'nina', true);
+  add(0, 2.8, -21.9, 0.8, 0, 'dj', 'kevin', true);
+  add(0, -7, -20.4, 0.8, 0, 'stage', 'sophie', true); add(0, -4, -20.6, 0.8, 0, 'stage', 'mia', true); if (!mob) add(0, -1, -20.4, 0.8, 0, 'stage', 'lena', true);
+  add(0, 7.6, -11.3, 0, -Math.PI / 2, 'vguard', 'daniel', true);
+  const guests = mob ? [[-5, -12, 'marco'], [0, -9, 'mia'], [-1.5, -15, 'daniel']] : [[-5, -12, 'marco'], [0, -9, 'mia'], [-1.5, -15, 'daniel'], [3, -13, 'sophie'], [-7, -8, 'nina'], [2, -16, 'lena']];
+  for (const [x, z, f] of guests) add(0, x, z, 0, Math.atan2(-2 - x, -12.5 - z) + (rr() - 0.5) * 0.8, 'guest', f, true);
+  add(0, 11.2, -14.5, 0, Math.PI / 2, 'vip', 'sophie', true); if (!mob) add(0, 11.6, -19, 0, Math.PI / 2 + 0.4, 'vip', 'marco', true);
+  P203.on = true;
+}
+// Sitzplaetze (Welthoehe erst nach dem Stadtbau bekannt)
+function p203Late() {
+  if (P203.yOk || !city) return; P203.yOk = true;
+  const [ox, oz] = p203W(0, -12); let y = CITY.CURB_H; try { y = groundAt(ox, oz); } catch (e) {} if (!(y > -5 && y < 5)) y = CITY.CURB_H;
+  P203.y = y; P203.g.position.y = y; for (const b of Object.values(P203.boxes)) { }
+  const yaw = P203.f[2]; for (const [lx, lz, ry, h] of P203.seats) { const p = p203W(lx, lz); SEATS.push({ x: p[0], z: p[1], y, yaw: yaw + ry, h, p203: 1 }); }
+}
+
+// ---------- Tanzen (Grund-Skelett der Person, danach Uebertragung auf die Figur) ----------
+const _p203a = new THREE.Vector3(), _p203b = new THREE.Vector3(), _p203c = new THREE.Vector3(), _p203u = new THREE.Vector3(0, 1, 0), _p203f = new THREE.Vector3(), _p203r = new THREE.Vector3();
+function p203Bones(P_) {
+  if (P_.p203b) return P_.p203b; const m = P_.model, g = n => m.getObjectByName(n);
+  const o = { body: g('Body'), torso: g('Torso'), head: g('Head'), arms: ['L', 'R'].map(s => [g('UpperArm' + s), g('LowerArm' + s), g('Fist' + s)]) };
+  if (o.body) { o.body0 = o.body.position.clone(); const s = new THREE.Vector3(); o.body.parent.getWorldScale(s); o.bs = 1 / Math.max(1e-4, s.y); }
+  P_.p203b = o; return o;
+}
+// k: Staerke 0..1, b: Beat-Phase (Takte), sty: Tanzstil, root: Blickrichtung (Weltwinkel)
+function p203DancePose(P_, b, sty, k, ry) {
+  const o = p203Bones(P_); if (!o.body || k <= 0) return;
+  const ph = b * Math.PI * 2, bounce = Math.abs(Math.sin(ph * 0.5 * 2)), sw = Math.sin(ph * 0.5);
+  o.body.position.copy(o.body0); o.body.position.y -= 0.06 * bounce * k * o.bs;   // in die Knie gehen im Takt (Beine per Fuss-IK)
+  P_.root.updateMatrixWorld(true);
+  _p203f.set(Math.sin(ry), 0, Math.cos(ry)); _p203r.set(Math.cos(ry), 0, -Math.sin(ry));
+  if (o.torso) rotateBoneWorld(o.torso, _p203f, 0.12 * sw * k);
+  if (o.head) rotateBoneWorld(o.head, _p203r, (0.1 + 0.08 * bounce) * k);
+  P_.model.updateMatrixWorld(true);
+  const c = P_.root.getWorldPosition(_p203c);
+  o.arms.forEach(([u, l, f], i) => { if (!u || !l || !f) return;
+    const out = u.getWorldPosition(_p203a).sub(c); out.y = 0; if (out.lengthSq() < 1e-6) return; out.normalize();
+    const side = i ? -1 : 1, t = ph + (side > 0 ? 0 : Math.PI * (sty === 1 ? 1 : 0));
+    let dU, dL;
+    if (sty === 0) {   // Arme hoch, winken im Takt
+      const up = 0.75 + 0.25 * Math.sin(t * 0.5); dU = _p203a.copy(out).multiplyScalar(0.55).addScaledVector(_p203u, up).addScaledVector(_p203f, 0.15).normalize();
+      dL = _p203b.copy(out).multiplyScalar(0.25 + 0.35 * Math.sin(t)).addScaledVector(_p203u, 1).normalize();
+    } else if (sty === 1) {   // Arme vor dem Koerper pumpen
+      const pump = 0.5 + 0.5 * Math.sin(t); dU = _p203a.copy(out).multiplyScalar(0.35).addScaledVector(_p203f, 0.55).addScaledVector(_p203u, -0.6 + pump * 0.7).normalize();
+      dL = _p203b.copy(_p203f).multiplyScalar(0.6).addScaledVector(_p203u, 0.3 + pump * 0.8).addScaledVector(out, -0.2).normalize();
+    } else {   // locker seitlich schwingen
+      const s2 = Math.sin(t * 0.5); dU = _p203a.copy(out).multiplyScalar(0.35 + 0.15 * s2).addScaledVector(_p203u, -0.8).addScaledVector(_p203f, 0.25 + 0.2 * s2).normalize();
+      dL = _p203b.copy(_p203f).multiplyScalar(0.7).addScaledVector(_p203u, 0.4 + 0.3 * Math.sin(t)).addScaledVector(out, 0.15).normalize();
+    }
+    aimB(u, l, dU, k); u.updateMatrixWorld(true); aimB(l, f, dL, k); l.updateMatrixWorld(true);
+  });
+}
+function p203Fig(e) {
+  const P_ = e.person; if (P_.figDone || !P_.model) return;
+  if (typeof FIG === 'undefined' || !FIG.npc) return;
+  let id = e.fig; if (id === FIG.playerId) id = ['marco', 'mia', 'nina', 'daniel'].find(q => q !== FIG.playerId && FIG.npc[q]);
+  const n = id && FIG.npc[id]; if (!n) { if (Object.keys(FIG.npc).length + (FIG.npcFail || 0) >= (FIG.npcAll || 99)) P_.figDone = true; return; }
+  const h = P_.model.scale.x / PERSON_SCALE; try { if (figRig(P_, n.g, n.mn, n.mx, h)) P_.fig = id; } catch (err) { console.error(err); } P_.figDone = true;
+}
+function p203People(dt, near, inView) {
+  const b = P203.beat, wy = P203.f[2];
+  for (const e of P203.persons) {
+    const P_ = e.person, vis = e.inside ? inView : near;
+    P_.root.visible = vis; if (!vis) continue;
+    if (!P_.figDone) p203Fig(e);
+    P_.acc += dt; const every = P190_MOBILE ? 0.033 : 0; if (P_.acc < every) continue; const st0 = P_.acc; P_.acc = 0;
+    const dancing = e.role === 'stage' || e.role === 'guest' || e.role === 'vip' || (e.role === 'dj' && true);
+    if (P_.cur !== 'Idle') playAnim(P_, 'Idle', 0.2);
+    P_.mixer.update(st0);
+    let ry = wy + e.ry;
+    if (e.role === 'guard' || e.role === 'vguard') {   // Tuersteher schauen zum Spieler, wenn er nah ist
+      const p = p203W(e.lx, e.lz), dx = W.x - p[0], dz = W.z - p[1], d = Math.hypot(dx, dz);
+      let a = d < 7 && onFoot ? Math.atan2(dx, dz) - ry : 0; a = Math.atan2(Math.sin(a), Math.cos(a)); a = Math.max(-1.3, Math.min(1.3, a));
+      e.look = (e.look || 0) + (a - (e.look || 0)) * Math.min(1, st0 * 4); P_.root.rotation.y = e.ry + e.look * 0.6; ry = wy + P_.root.rotation.y;
+      if (P_.bones && P_.bones.head && Math.abs(e.look) > 0.02) { P_.root.updateMatrixWorld(true); rotateBoneWorld(P_.bones.head, _AY, e.look * 0.4); }
+    }
+    if (dancing) {
+      const k = e.role === 'dj' ? 0.45 : e.role === 'vip' ? 0.7 : 1, sty = e.role === 'dj' ? 1 : e.sty;
+      if (e.role === 'guest' || e.role === 'stage') { P_.root.rotation.y = e.ry + 0.35 * Math.sin(b * Math.PI * 0.25 + e.ph); ry = wy + P_.root.rotation.y; }
+      p203DancePose(P_, b * e.sp + e.ph / 6.28, P203.cheer > 0 && e.role === 'guest' ? 0 : sty, k, ry);
+    }
+    if (P_.heroRig) { P186.go = 0; heroRetarget(P_.heroRig); }
+  }
+}
+// Spieler tanzt (Haken in poseWalker): true = Pose gesetzt, Gangmodell aus
+function p203DanceMe() {
+  if (!P203.dance || !walkerPerson || !onFoot) return false;
+  try { walker.updateMatrixWorld(true); p203DancePose(walkerPerson, P203.beat, P203.mySty || 0, Math.min(1, P203.danceT * 3), W.yaw); return true; } catch (e) { P203.dance = false; return false; }
+}
+
+// ---------- Musik ----------
+function p203Audio(dt, d, inside) {
+  if (typeof audio === 'undefined' || !audio || !audio.ctx) return;
+  const c = audio.ctx;
+  if (!P203.au) { try { const bus = c.createGain(), lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 400; bus.gain.value = 0; bus.connect(lp); lp.connect(audio.master); P203.au = { bus, lp, next: 0, step: 0, bar: 0 }; } catch (e) { P203.au = { off: true }; return; } }
+  const A = P203.au; if (A.off) return;
+  const want = !soundOn || d > 75 ? 0 : inside ? 0.5 : 0.42 * Math.max(0, 1 - d / 75);
+  A.bus.gain.setTargetAtTime(want, c.currentTime, 0.25); A.lp.frequency.setTargetAtTime(inside ? 14000 : 380, c.currentTime, 0.2);
+  if (want <= 0.001 || c.state !== 'running') { A.next = 0; return; }
+  const S = P203.STYLES[P203.style], spb = 60 / S.bpm, s16 = spb / 4;
+  if (!A.next || A.next < c.currentTime) A.next = c.currentTime + 0.05;
+  const ROOT = [55, 43.65, 65.41, 49], CH = [[220, 261.6, 329.6], [174.6, 220, 261.6], [196, 261.6, 329.6], [196, 246.9, 293.7]];
+  while (A.next < c.currentTime + 0.18) { const t = A.next, s = A.step % 16, bar = Math.floor(A.step / 16) % 4, sty = P203.style;
+    const kick = sty === 2 ? (s === 0 || s === 7 || s === 10) : s % 4 === 0, clap = sty === 2 ? (s === 4 || s === 12) : (s === 4 || s === 12), hat = sty === 2 ? s % 2 === 0 : s % 4 === 2, chat = sty === 1 ? true : s % 2 === 1;
+    try {
+      if (kick) { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(sty === 1 ? 170 : 150, t); o.frequency.exponentialRampToValueAtTime(44, t + 0.12); g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.32); o.connect(g); g.connect(A.bus); o.start(t); o.stop(t + 0.34); }
+      if (clap) noiseHit(t, 'bandpass', 1500, 0.8, 0.32, 0.13, A.bus);
+      if (hat) noiseHit(t, 'highpass', 7000, 0.7, 0.13, 0.09, A.bus);
+      if (chat) noiseHit(t, 'highpass', 9000, 0.7, 0.06, 0.03, A.bus);
+      if ((sty !== 2 && s % 4 === 2) || (sty === 2 && (s === 0 || s === 3 || s === 8 || s === 11)) || (sty === 1 && s % 2 === 1)) { const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
+        o.type = 'sawtooth'; o.frequency.value = ROOT[bar] * (sty === 1 && s % 4 === 3 ? 2 : 1); f.type = 'lowpass'; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(140, t + s16 * 1.6);
+        g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t + s16 * 1.8); o.connect(f); f.connect(g); g.connect(A.bus); o.start(t); o.stop(t + s16 * 2); }
+      if ((sty === 0 && (s === 6 || s === 14)) || (sty === 2 && s === 0) || (sty === 1 && s === 0 && bar % 2 === 0)) { for (const fr of CH[bar]) { const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
+          o.type = sty === 1 ? 'square' : 'sawtooth'; o.frequency.value = fr; f.type = 'lowpass'; f.frequency.value = sty === 2 ? 900 : 1800; const len = sty === 2 ? spb * 1.8 : s16 * 1.5;
+          g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.045, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + len); o.connect(f); f.connect(g); g.connect(A.bus); o.start(t); o.stop(t + len + 0.02); } }
+    } catch (e) {}
+    A.step++; A.next += s16; }
+}
+
+// ---------- Takt ----------
+function p203Tick(dt) {
+  if (!P203.on || mapId !== 'city' || !city || !P203.g) return;
+  try {
+    p203Late(); dt = Math.min(dt, 0.1); P203.t += dt; if (P203.cheer > 0) P203.cheer -= dt;
+    const S = P203.STYLES[P203.style]; P203.beat += dt * S.bpm / 60;
+    const [cx, cz] = p203W(0, -12), cp = camera.position, dcam = Math.hypot(cp.x - cx, cp.z - cz), dme = Math.hypot((onFoot ? W.x : st.x) - cx, (onFoot ? W.z : st.z) - cz);
+    const inside = p203In(), [dlx, dlz] = onFoot ? p203Loc(W.x, W.z) : [99, 99], atDoor = Math.abs(dlx) < 4 && dlz > -6 && dlz < 6;
+    const inView = (inside || (atDoor && dme < 30)) && dcam < 60, near = dcam < 120;
+    P203.gin.visible = inView; P203.g.visible = dcam < 900;
+    // Tuer-Sperre: ohne Eintritt kommt man nicht rein (von innen immer raus)
+    const allowed = p203Allowed() && !(WANTED && WANTED.heat > 0);
+    P203.boxes.gate.off = allowed || inside; P203.boxes.vgate.off = p203Vip();
+    if (P203.vipRope) P203.vipRope.visible = !p203Vip();
+    const wantOpen = (allowed || inside) && onFoot && Math.abs(dlx) < 3 && dlz > -6 && dlz < 2.5 ? 1 : 0;
+    P203.doorA += (wantOpen - P203.doorA) * Math.min(1, dt * 4);
+    if (P203.doorL) { P203.doorL.position.x = -0.7 - P203.doorA * 1.3; P203.doorR.position.x = 0.7 + P203.doorA * 1.3; }
+    // Neon flackert leicht, nachts heller
+    const night = typeof DN !== 'undefined' ? (DN.night || 0) : 0.5;
+    if (P203.halo) P203.halo.opacity = (0.06 + 0.1 * Math.max(0, Math.min(1, night))) * (0.92 + 0.08 * Math.sin(P203.t * 23) * Math.sin(P203.t * 3.1));
+    if (inView) p203Show(dt);
+    if (near) p203People(dt, near, inView); else for (const e of P203.persons) e.person.root.visible = false;
+    p203Audio(dt, dcam, inside);
+    // eigenes Tanzen: Bewegung beendet es
+    if (P203.dance) { P203.danceT += dt; const zone = p203Zone(); if (!onFoot || zone !== 'dance' || Math.abs(PAD.mx + foot.mx) + Math.abs(PAD.my + foot.my) > 0.15 || ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].some(k => keys.has(k))) { P203.dance = false; }
+      else { P203.xpT += dt; if (P203.xpT > 15) { P203.xpT = 0; try { if (typeof p201Xp === 'function') p201Xp(25); } catch (e) {} toast('Tanz-Bonus: +25 XP'); } } }
+    // Club-Gewinn fuer den Besitzer
+    if (isRunning() && SAVE.data && p203Own()) { const s = p203S(); s.t = (s.t || 0) + dt;
+      if (s.t >= P203.PAY_EVERY) { s.t = 0; bankBook(P203.inc, 'Club ' + P203.name + ': Gewinn'); s.earned = (s.earned || 0) + P203.inc; writeSave(); toast('Club ' + P203.name + ': +' + fmtEuro(P203.inc) + ' aufs Konto'); playCash(); } }
+  } catch (e) { console.error(e); P203.err = String(e && e.stack || e); }
+}
+// Lichtshow: LED-Boden, Kegel, Laser, Kugel, LED-Wand
+const _p203col = new THREE.Color(), _p203m = new THREE.Matrix4();
+function p203Show(dt) {
+  const b = P203.beat, bt = b % 1, pulse = Math.exp(-bt * 5), bar = Math.floor(b / 4), H = ['#ff3fb4', '#28e6ff', '#a24bff', '#ffb347', '#3dff6e'];
+  P203.showT = (P203.showT || 0) - dt;
+  if (P203.tiles && P203.showT <= 0) { P203.showT = P190_MOBILE ? 0.12 : 0.06; const [nx, nz] = P203.tn, tm = P203.tiles, mode = bar % 3; let i = 0;
+    for (let a = 0; a < nx; a++) for (let c = 0; c < nz; c++) {
+      let v, hue;
+      if (mode === 0) { v = ((a + c + Math.floor(b)) % 2) ? 0.15 : 0.9 * (0.4 + 0.6 * pulse); hue = H[(Math.floor(b / 2) + (a > 6 ? 1 : 0)) % 5]; }
+      else if (mode === 1) { const r = Math.hypot(a - 6.5, c - 5) - b * 3; v = 0.2 + 0.8 * Math.max(0, Math.sin(r)); hue = H[Math.floor((a + c) / 4 + b / 4) % 5]; }
+      else { v = (Math.sin(a * 1.7 + c * 2.3 + Math.floor(b) * 3.1) > 0.3 ? 1 : 0.12) * (0.5 + 0.5 * pulse); hue = H[(a * 3 + c * 5 + Math.floor(b)) % 5]; }
+      _p203col.copy(srgb(hue)).multiplyScalar(v); tm.setColorAt(i++, _p203col); }
+    tm.instanceColor.needsUpdate = true; }
+  for (const C of P203.cones) { const ph = P203.t * 0.9 + C.k * 1.3; C.p.rotation.set(Math.sin(ph) * 0.45, 0, Math.cos(ph * 0.8) * 0.45);
+    C.c.material.color.copy(srgb(H[(C.k + Math.floor(b / 2)) % 5])); C.c.material.opacity = 0.05 + 0.07 * pulse; }
+  if (P203.laserG) { const on = bar % 2 === 1; P203.laserG.visible = on; if (on) P203.lasers.forEach((l, k) => { l.rotation.set(-0.12 - 0.05 * Math.sin(P203.t * 2 + k), (k - 3) * 0.16 + Math.sin(P203.t * 1.4) * 0.5, 0); }); }
+  if (P203.ball) P203.ball.rotation.y += dt * 0.8;
+  const Wl = P203.wall; if (Wl && (Wl.k -= dt) <= 0) { Wl.k = P190_MOBILE ? 0.1 : 0.06; const g = Wl.g; g.fillStyle = '#07050b'; g.fillRect(0, 0, 256, 128);
+    for (let k = 0; k < 24; k++) { const h = 10 + 100 * Math.abs(Math.sin(k * 0.7 + b * 1.6) * Math.sin(k * 0.23 + b * 0.5)) * (0.6 + 0.4 * pulse); g.fillStyle = H[(k + bar) % 5]; g.fillRect(4 + k * 10.5, 124 - h, 8, h); }
+    g.fillStyle = 'rgba(255,255,255,' + (0.25 + 0.5 * pulse).toFixed(2) + ')'; g.font = '800 26px Arial'; g.textAlign = 'center'; g.fillText(P203.name, 128, 30); Wl.t.needsUpdate = true; }
+}
+
+// ---------- Bedienung ----------
+function p203Zone() {
+  if (!P203.on || !onFoot || mapId !== 'city' || !p203Near(40)) return '';
+  const [lx, lz] = p203Loc(W.x, W.z);
+  if (Math.abs(lx) < 2.8 && lz > -2.45 && lz < 1.5) return 'door';
+  if (!p203In()) return '';
+  if (lx > -12.8 && lx < -10.4 && lz > -14.4 && lz < -9.6) return 'bar';
+  if (lx > 6.4 && lx < 8.4 && lz > -12.6 && lz < -10) return p203Vip() ? '' : 'vgate';
+  if (lx > 11.2 && lx < 15.2 && (Math.abs(lz + 17) < 1.6 || Math.abs(lz + 11) < 1.6) && p203Vip()) return 'vip';
+  if (lx > -0.5 && lx < 5 && lz > -19 && lz < -17.6) return 'dj';
+  if (lx > -9 && lx < 5 && lz > -17.5 && lz < -6.5) return 'dance';
+  return '';
+}
+function p203Label() {
+  const z = p203Zone(); if (!z) return '';
+  if (z === 'door') return p203Own() ? 'DEIN CLUB · ' + P203.name : p203Allowed() ? P203.name : 'EINTRITT · ' + fmtEuro(P203.fee);
+  if (z === 'bar') return 'BAR · GETRÄNKE';
+  if (z === 'vgate') return 'VIP-BEREICH · ' + fmtEuro(P203.vip);
+  if (z === 'vip') return 'VIP-SERVICE';
+  if (z === 'dj') return 'MUSIKWUNSCH';
+  if (z === 'dance') return P203.dance ? 'AUFHÖREN' : 'TANZEN';
+  return '';
+}
+function p203Action() {
+  const z = p203Zone(); if (!z) return false;
+  if (z === 'dance') { P203.dance = !P203.dance; P203.danceT = 0; P203.xpT = 0; P203.mySty = Math.floor(Math.random() * 3); if (P203.dance) { if (typeof isGun === 'function' && isGun()) { try { wpnStore(); wpnLoad('fist'); renderWeaponUi(); } catch (e) {} } W.vx = W.vz = 0; toast('Du tanzt! Bewegen = aufhören'); } return true; }
+  P203.menu = z; openGunShop(true, 'p203'); return true;
+}
+function p203Drink(hp, boost, name) {
+  const before = W.hp; W.hp = Math.min(100, W.hp + hp); if (boost) W.boostT = Math.max(W.boostT || 0, boost);
+  toast(name + (W.hp > before + 0.5 ? ' · +' + Math.round(W.hp - before) + ' Leben' : ' · Prost!') + (boost ? ' · ' + boost + ' s schneller rennen' : '')); try { playClick(); } catch (e) {}
+}
+function p203Render(box) {
+  if (SHOPUI.kind !== 'p203') return false;
+  const own = p203Own(), title = document.getElementById('shopTitle'), z = P203.menu; document.getElementById('gunNote').hidden = true;
+  document.getElementById('gunMoney').textContent = fmtEuro(MONEY.v) + (SAVE.data.bank ? ' · Konto ' + fmtEuro(SAVE.data.bank.balance) : '');
+  const re = () => renderGunShop(), cost = (n, why, fn) => { if (own) { fn(); re(); return; } if (funds() < n) { toast('Zu wenig Geld: es fehlen ' + fmtEuro(n - funds())); return; } pay(n, P203.name + ': ' + why); playCash(); fn(); writeSave(); re(); };
+  if (z === 'door') { title.textContent = 'Club ' + P203.name;
+    if (WANTED && WANTED.heat > 0 && !own) twRow(box, 'Türsteher: „Heute nicht.“', 'Mit der Polizei auf den Fersen kommst du nicht rein. Erst entkommen.', []);
+    else if (own) twRow(box, 'Willkommen, Chef!', 'Eintritt, VIP-Bereich und Getränke sind für dich frei. Gewinn: ' + fmtEuro(P203.inc) + ' alle 2 Minuten aufs Konto · bisher ' + fmtEuro(p203S().earned || 0), []);
+    else { const left = Math.max(0, Math.ceil((Math.max(P203.pass, P203.vipPass) - P203.t) / 60));
+      twRow(box, 'Eintritt', 'Tanzfläche, Bar, Show auf der Bühne · gilt 15 Minuten' + (p203Allowed() ? ' · noch ' + left + ' Min.' : ''), [twBtn(p203Allowed() ? 'BEZAHLT' : 'REIN · ' + fmtEuro(P203.fee), () => cost(P203.fee, 'Eintritt', () => { P203.pass = P203.t + 900; toast('Viel Spaß im ' + P203.name + '!'); }), p203Allowed())]);
+      twRow(box, 'VIP-Band', 'Eintritt + VIP-Bereich mit Sofas und kostenlosem VIP-Service · gilt 15 Minuten', [twBtn(p203Vip() ? 'HAST DU' : 'VIP · ' + fmtEuro(P203.vip), () => cost(P203.vip, 'VIP-Band', () => { P203.vipPass = P203.t + 900; toast('VIP-Band ist dran!'); }), p203Vip())]); }
+    if (!own) twRow(box, 'Club kaufen', 'Der ' + P203.name + ' gehört dann dir: ' + fmtEuro(P203.inc) + ' Gewinn alle 2 Minuten aufs Konto, alles im Club frei', [twBtn('KAUFEN · ' + fmtEuro(P203.price), () => {
+      if (funds() < P203.price) { toast('Zu wenig Geld: es fehlen ' + fmtEuro(P203.price - funds())); return; } pay(P203.price, 'Club ' + P203.name + ' gekauft'); const s = p203S(); s.own = true; s.t = 0; writeSave(true); playCash(); toast('Der ' + P203.name + ' gehört jetzt dir!'); re(); })]);
+    return true; }
+  if (z === 'bar') { title.textContent = 'Bar · ' + P203.name;
+    for (const [id, name, price, hp, boost] of P203.DRINKS) {
+      const sub = id === 'runde' ? 'Alle im Club bekommen was zu trinken und jubeln dir zu' : '+' + hp + ' Leben' + (boost ? ' · ' + boost + ' s schneller rennen' : '') + ' · sofort trinken';
+      twRow(box, name, sub, [twBtn(own ? 'GRATIS' : fmtEuro(price), () => cost(price, name, () => { p203Drink(hp, boost, name); if (id === 'runde') { P203.cheer = 6; toast('Runde für alle! Der ganze Club jubelt dir zu'); try { if (typeof p201Xp === 'function') p201Xp(60); } catch (e) {} } }))]); }
+    return true; }
+  if (z === 'vgate') { title.textContent = 'VIP-Bereich';
+    twRow(box, 'VIP-Band', 'Sofas, eigene Tische, kostenloser VIP-Service · gilt 15 Minuten', [twBtn('VIP · ' + fmtEuro(P203.vip), () => cost(P203.vip, 'VIP-Band', () => { P203.vipPass = P203.t + 900; openGunShop(false); toast('Willkommen im VIP-Bereich!'); }))]); return true; }
+  if (z === 'vip') { title.textContent = 'VIP-Service';
+    for (const [id, name, hp, boost] of P203.VIPSVC) twRow(box, name, '+' + hp + ' Leben' + (boost ? ' · ' + boost + ' s schneller rennen' : '') + ' · für VIPs gratis', [twBtn('GRATIS', () => { p203Drink(hp, boost, name); re(); })]);
+    return true; }
+  if (z === 'dj') { title.textContent = 'Musikwunsch beim DJ';
+    P203.STYLES.forEach((S, i) => twRow(box, S.n, S.bpm + ' Schläge pro Minute' + (i === P203.style ? ' · läuft gerade' : ''), [twBtn(i === P203.style ? 'LÄUFT' : (own ? 'SPIELEN' : 'WUNSCH · ' + fmtEuro(10)), () => cost(10, 'Musikwunsch', () => { P203.style = i; if (P203.au) P203.au.step = 0; toast('DJ spielt jetzt ' + S.n); }), i === P203.style)]));
+    return true; }
+  return false;
+}
+// Kamera bleibt im Club und unter der Decke
+function p203Cam(camPos) {
+  if (!p203In()) return;
+  const [cx, cz] = p203Loc(camPos.x, camPos.z), mx = Math.max(-16.3, Math.min(16.3, cx)), mz = Math.max(-22.3, Math.min(-3.2, cz));
+  if (mx !== cx || mz !== cz) { const p = p203W(mx, mz); camPos.x = p[0]; camPos.z = p[1]; }
+  camPos.y = Math.max(W.y + 0.5, Math.min(camPos.y, P203.y + 7.1));
+}
+// Symbol auf Karte + Minikarte
+function p203Draw(g, px, r) {
+  if (!P203.on || mapId !== 'city') return; const [x, z] = p203W(0, -12), [a, b] = px(x, z);
+  g.fillStyle = '#2a1030'; g.strokeStyle = '#ff3fb4'; g.lineWidth = Math.max(1, r * 0.16); g.beginPath(); g.arc(a, b, r * 0.72, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = '#ff9ee0'; g.font = 'bold ' + Math.round(r * 0.95) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('♫', a, b + r * 0.04);
 }
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
@@ -5094,6 +5503,7 @@ function msnIcon(g, a, b, r, ico, done, col) {
 }
 function msnDraw(g, px, r) {
   try { p201Draw(g, px, r); } catch (e) {}   // p201 Blitzer, Sterne, Geldkoffer
+  try { p203Draw(g, px, r); } catch (e) {}   // p203 Nachtclub
   if (!MSN.ready) return;
   const S = msnSave();
   if (MSN.cur) {   // aktuelles Ziel (Kontrollpunkt/Boje) pulsierend
@@ -11698,7 +12108,7 @@ function buildCity() {
   const rB = rng(4711); PZ.addr.length = 0; BLOCK_MODEL.spots.length = 0; MODELS.pending.length = 0; SEATS.length = 0;
   const placed = [];   // belegte Rechtecke (Eckpunkte) fuer den Ueberlappungstest
   for (const p of PLOT_R) placed.push([[p.x0, p.z0], [p.x1, p.z0], [p.x1, p.z1], [p.x0, p.z1]]);
-  pzReserve(placed); aucReserve(placed); p187Reserve(placed); p178Reserve(placed);
+  pzReserve(placed); aucReserve(placed); p187Reserve(placed); p178Reserve(placed); p203Reserve(placed);
   placed.push([[fleetRect[0] - 4, fleetRect[1] - 4], [fleetRect[2] + 4, fleetRect[1] - 4], [fleetRect[2] + 4, fleetRect[3] + 4], [fleetRect[0] - 4, fleetRect[3] + 4]]);
   for (const id of ['gunshop', 'cafe', 'tech', 'mode']) {   // kleine Laden-Modelle (gleiche Grundstuecke wie bisher)
     const [x0, z0, x1, z1, f] = PIN_LOTS[id], M = { gunshop: GUN_MODEL, cafe: CAFE_MODEL, tech: TECH_MODEL, mode: MODE_MODEL }[id];
@@ -12133,6 +12543,7 @@ function buildCity() {
   hhLabels.push(buildAirport(group, boxes, floors), buildMilBase(group, boxes), buildCountry(group, boxes, cityEnv), AUR.label); { const bl = buildBeach(group, boxes); if (bl) hhLabels.push(bl); }
   nbSetup(group, boxes, floors, shops, hhLabels, busStops);
   p187Setup(group, boxes, floors, shops);
+  try { p203Setup(group, boxes); } catch (e) { console.error(e); P203.on = false; }   // p203 Nachtclub
   p178Setup(group, boxes, floors, shops);
 
   // Verkehr und Fussgaenger
@@ -15174,6 +15585,7 @@ function updateActionButtons() {
   if (!act && running) act = workLabel();
   if (!act && running) act = peerShopLabel();
   if (!act && running) act = nbLabel();
+  if (!act && running) act = p203Label();
   if (!act && running) act = sgLabel();
   if (!act && running) act = msnLabel();
   if (!act && running && !MSN.cur) act = msLabel();
@@ -15189,7 +15601,7 @@ function updateActionButtons() {
 }
 fuelBtn.addEventListener('click', () => { refueling = !refueling; });
 const shopBtn = document.getElementById('shopBtn');
-shopBtn.addEventListener('click', () => { if (REPAIR.t > 0) return; if (CHAIR.on) { standUp(); return; } if (workAction()) return; if (peerShopAction()) return; if (nbAction()) return; if (sgAction()) return; if (msnAction()) return; if (!MSN.cur && msAction()) return; if (pzAction()) return; if (aucAction()) return; { const sn = seatNear(); if (sn) { sitDown(sn); return; } } if (inGunShop()) { openGunShop(true); return; } if (inMarket()) { openGunShop(true, 'market'); return; } if (inBank()) { openGunShop(true, 'bank'); return; } if (homeAction()) return; if (towerAction() || kellerAction()) return; if (houseAction()) return; if (dealerLabel() && !(inWorkshop() && DMG.level > 0.01)) { dealerAction(); return; } if (inWorkshop() && DMG.level <= 0.01 && !onFoot && GARAGE.own.includes(curCar) && !FUEL.stolen) { if (!PAINTUI.on) openPaint(curCar, 'shop'); return; } if (inPaintShop() || inTuneShop()) { if (!GARAGE.own.includes(curCar) || FUEL.stolen) { toast('Hier werden nur deine eigenen Fahrzeuge bearbeitet'); return; } if (inPaintShop()) { if (!PAINTUI.on) openPaint(curCar, 'shop'); } else if (!TUNEUI.on) openTune(curCar); return; } if (inWorkshop()) startRepair(); else if (DMG.total) towCar(); else if (st.fuel <= 0 && !onFoot) openFuelTow(); });
+shopBtn.addEventListener('click', () => { if (REPAIR.t > 0) return; if (CHAIR.on) { standUp(); return; } if (workAction()) return; if (peerShopAction()) return; if (nbAction()) return; if (p203Action()) return; if (sgAction()) return; if (msnAction()) return; if (!MSN.cur && msAction()) return; if (pzAction()) return; if (aucAction()) return; { const sn = seatNear(); if (sn) { sitDown(sn); return; } } if (inGunShop()) { openGunShop(true); return; } if (inMarket()) { openGunShop(true, 'market'); return; } if (inBank()) { openGunShop(true, 'bank'); return; } if (homeAction()) return; if (towerAction() || kellerAction()) return; if (houseAction()) return; if (dealerLabel() && !(inWorkshop() && DMG.level > 0.01)) { dealerAction(); return; } if (inWorkshop() && DMG.level <= 0.01 && !onFoot && GARAGE.own.includes(curCar) && !FUEL.stolen) { if (!PAINTUI.on) openPaint(curCar, 'shop'); return; } if (inPaintShop() || inTuneShop()) { if (!GARAGE.own.includes(curCar) || FUEL.stolen) { toast('Hier werden nur deine eigenen Fahrzeuge bearbeitet'); return; } if (inPaintShop()) { if (!PAINTUI.on) openPaint(curCar, 'shop'); } else if (!TUNEUI.on) openTune(curCar); return; } if (inWorkshop()) startRepair(); else if (DMG.total) towCar(); else if (st.fuel <= 0 && !onFoot) openFuelTow(); });
 doorBtn.addEventListener('click', () => toggleDoor());
 
 // ---------------------------------------------------------------------------
@@ -15540,7 +15952,7 @@ function footCamera(dt) {
     camPos.y = Math.min(camPos.y, W.y + SHOP_H_ALL - 0.5);
   }
   for (const hs of HOUSES) if (onFoot && inRect(hs.inner, W.x, W.z)) { const f = hs.inner, up = W.y > hs.y + 1.4; camPos.x = Math.max(f.x0 + 0.3, Math.min(f.x1 - 0.3, camPos.x)); camPos.z = Math.max(f.z0 + 0.3, Math.min(f.z1 - 0.3, camPos.z)); camPos.y = Math.max(W.y + 0.5, Math.min(camPos.y, hs.y + (up ? 5.15 : 2.5))); }
-  villaCam(camPos); if (!kelCam(camPos)) aurCam(camPos); towerCam(camPos); vxCamFoot(camPos);
+  villaCam(camPos); if (!kelCam(camPos)) aurCam(camPos); towerCam(camPos); p203Cam(camPos); vxCamFoot(camPos);
   if (HOME && onFoot && inRect(HOME.shaft, W.x, W.z)) { const f = HOME.shaft; camPos.x = Math.max(f.x0 + 0.25, Math.min(f.x1 - 0.25, camPos.x)); camPos.z = Math.max(f.z0 + 0.25, Math.min(f.z1 - 0.25, camPos.z)); camPos.y = Math.max(HOME.lift.y + 1.2, Math.min(camPos.y, HOME.lift.y + 2.25)); }
   else if (HOME && inRect(HOME.foot, W.x, W.z)) { const f = HOME.foot; camPos.x = Math.max(f.x0 + 0.4, Math.min(f.x1 - 0.4, camPos.x)); camPos.z = Math.max(f.z0 + 0.4, Math.min(f.z1 - 0.4, camPos.z)); camPos.y = Math.min(camPos.y, W.y + 2.6); }
   {   // Wand-Kollision ohne Rueckkopplung: camPos bleibt die freie Wunschposition, die Kamera rueckt nur auf dem Strahl Kopf->Wunsch nach vorn
@@ -15817,7 +16229,7 @@ function poseWalker() {
   if (!walkerPerson || !walkerPerson.bones) return;
   const B = walkerPerson.bones, pistol = isGun() && onFoot && mapId === 'city';
   gunMesh.visible = pistol;
-  if (!pistol) { if (HERO.rig) { HERO.rig.aim6 = null; HERO.rig.gun6 = 0; } P186.go = 1; heroRetarget(); return; }
+  if (!pistol) { if (HERO.rig) { HERO.rig.aim6 = null; HERO.rig.gun6 = 0; } P186.go = p203DanceMe() ? 0 : 1; heroRetarget(); return; }
   walker.updateMatrixWorld(true);
   const aiming = GUN.aimT > 0 || GUN.trigger;
   if (aiming && B.upR && B.lowR && B.fistR) {
@@ -17094,7 +17506,7 @@ function openGunShop(open, kind) {
   const el = document.getElementById('gunshop'); el.hidden = !open; if (open) { SHOPUI.kind = kind || 'gun'; renderGunShop(); }
 }
 function renderGunShop() {
-  const box = document.getElementById('gunList'), own = wpnData().owned; box.innerHTML = ''; if (towerRender(box)) return; if (SHOPUI.kind === 'auction') { aucRender(box); return; }
+  const box = document.getElementById('gunList'), own = wpnData().owned; box.innerHTML = ''; if (p203Render(box) || towerRender(box)) return; if (SHOPUI.kind === 'auction') { aucRender(box); return; }
   const mk = SHOPUI.kind === 'market', dl = SHOPUI.kind === 'dealer', lf = SHOPUI.kind === 'lift' || SHOPUI.kind === 'house';
   if (SHOPUI.kind === 'bag') { document.getElementById('gunMoney').textContent = fmtEuro(MONEY.v); renderBag(box); return; }
   if (SHOPUI.kind === 'phone') { document.getElementById('shopTitle').textContent = 'Handy · Banking'; document.getElementById('gunNote').hidden = true; document.getElementById('gunMoney').textContent = fmtEuro(MONEY.v); renderPhone(box); return; }
@@ -19009,7 +19421,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -19086,6 +19498,7 @@ function pollPad(dt) {
     if (H('jump')) jump();
     if (H('shop') && fuelReady() && (refueling || st.fuel < TANK_L - 0.5)) refueling = !refueling;
     else if (H('shop') && nbAction()) { }
+    else if (H('shop') && p203Action()) { }
     else if (H('shop') && inGunShop()) openGunShop(true);
     else if (H('shop') && inMarket()) openGunShop(true, 'market');
     else if (H('shop') && inBank()) openGunShop(true, 'bank');
@@ -19168,6 +19581,7 @@ function frameBody(now) {
   else if (camera.far !== 1500) { camera.far = 1500; camera.updateProjectionMatrix(); }
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
   try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
+  try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
   p200Render();   // p200 Luftdunst (ruft p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
