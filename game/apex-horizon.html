@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.99 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.100 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1780,7 +1780,7 @@ function p198Tick(dt) {
   const A = P198.ao;
   A.visible = !P198.off && car.visible && car.parent === scene;
   if (A.visible) {
-    if (P198.aoId !== curCar) { P198.aoId = curCar; const b = new THREE.Box3(); car.updateMatrixWorld(true); const q = car.quaternion.clone(); car.quaternion.identity(); car.updateMatrixWorld(true); b.setFromObject(shellGroup); car.quaternion.copy(q); car.updateMatrixWorld(true);
+    if (P198.aoId !== curCar) { P198.aoId = curCar; const b = new THREE.Box3(); car.updateMatrixWorld(true); const e0 = car.rotation.clone(); car.rotation.set(0, 0, 0); car.updateMatrixWorld(true); b.setFromObject(shellGroup); car.rotation.copy(e0); car.updateMatrixWorld(true);   // p208: Euler statt Quaternion (sonst Auto verkehrt herum)
       const w = Math.min(3.2, Math.max(1.2, b.max.x - b.min.x)), l = Math.min(7, Math.max(2, b.max.z - b.min.z)); A.scale.set(w * 1.12, 1, l * 1.08); }
     const g = groundAt(car.position.x, car.position.z, car.position.y + 0.6), h = Math.max(0, car.position.y - g);
     A.position.set(car.position.x, g, car.position.z); A.rotation.set(0, car.rotation.y, 0); A.material.opacity = 0.55 * Math.max(0, 1 - h / 2.5);
@@ -13725,6 +13725,7 @@ function pflTick(dt) {
 // Zerstoerbare Objekte: Laternen, Ampeln und Baeume knicken um, wenn man dagegen faehrt
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 function breakProp(b, dirX, dirZ, speed) {
+  if (!city.props || !city.props[b.kind]) { b.kind = ''; return; }   // p208: nicht umknickbar (z. B. p209-Palme/Schild) -> fest
   b.broken = true; glsPropBroken(b);
   city.boxes.splice(city.boxes.indexOf(b), 1);
   const meshes = city.props[b.kind], m = new THREE.Matrix4(), pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
@@ -20197,7 +20198,7 @@ function frameBody(now) {
   if (acc > DT * 6) acc = 0;
 
   // Auto darstellen
-  car.position.set(st.x, car.position.y, st.z); car.rotation.y = st.yaw;
+  car.position.set(st.x, car.position.y, st.z); car.rotation.y = st.yaw; if (Math.abs(car.rotation.x) > 3 && Math.abs(car.rotation.z) > 3) car.rotation.x = car.rotation.z = 0   /* p208 */;
   const delta = st.steer * P.maxSteer;
   for (const w of wheels) { if (w.front) w.steer.rotation.y = -delta; w.spin.rotation.x = st.spin * P.wheelR / w.r; }
   steerWheel3D.rotation.z = -st.steer * 2.4;
