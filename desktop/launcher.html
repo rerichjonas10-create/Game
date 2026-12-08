@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>APEX HORIZON</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #07090c; color: #e8edf2; font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  body { display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 120%, rgba(255,166,0,.18), transparent 60%), radial-gradient(ellipse at 50% -20%, #18202b, #07090c 70%); }
+  .wrap { width: min(640px, 90vw); text-align: center; }
+  .kicker { letter-spacing: .35em; font-size: 13px; color: #9aa7b4; text-transform: uppercase; }
+  h1 { margin: 10px 0 34px; font-size: clamp(44px, 7vw, 76px); font-weight: 800; letter-spacing: .02em; }
+  h1 span { color: #ffab1a; text-shadow: 0 0 28px rgba(255,171,26,.45); }
+  .btns { display: grid; gap: 14px; }
+  button { font: inherit; font-size: 20px; font-weight: 700; letter-spacing: .06em; padding: 17px 20px; border-radius: 12px; cursor: pointer;
+    border: 1px solid #2b3642; background: #121a23; color: #e8edf2; transition: transform .08s, background .15s, border-color .15s; }
+  button small { display: block; font-size: 13px; font-weight: 400; letter-spacing: 0; color: #9aa7b4; margin-top: 3px; }
+  button:hover, button:focus { outline: none; border-color: #ffab1a; background: #1a2430; transform: translateY(-1px); }
+  button.main { background: linear-gradient(180deg, #ffb52e, #f29900); color: #1b1300; border: 0; }
+  button.main small { color: #4a3300; }
+  button.main:hover, button.main:focus { background: linear-gradient(180deg, #ffc451, #ffa41a); box-shadow: 0 0 0 3px rgba(255,171,26,.35); }
+  button:disabled { opacity: .35; cursor: default; transform: none; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .status { min-height: 22px; margin: 26px 0 8px; color: #b8c3cf; font-size: 15px; }
+  .bar { height: 10px; border-radius: 6px; background: #1b232c; overflow: hidden; visibility: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: repeating-linear-gradient(-45deg, #ffab1a 0 12px, #ffc451 12px 24px); transition: width .2s; }
+  .foot { margin-top: 26px; font-size: 13px; color: #7d8a97; line-height: 1.6; }
+  .foot b { color: #c9d2db; font-weight: 600; }
+  .ver { position: fixed; right: 18px; bottom: 14px; font-size: 12px; color: #5d6a77; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">Open World</div>
+  <h1>APEX <span>HORIZON</span></h1>
+
+  <div class="btns" id="btns">
+    <button class="main" id="solo" disabled>SPIELEN<small>Allein in deiner Stadt</small></button>
+    <div class="row">
+      <button id="online" disabled>ONLINE<small>Mit Freunden in einer Welt</small></button>
+      <button id="duo" disabled>ZU ZWEIT<small>2 Bildschirme, 2 Controller</small></button>
+    </div>
+    <button id="retry" class="hidden">ERNEUT VERSUCHEN</button>
+    <button id="quit">BEENDEN</button>
+  </div>
+
+  <div class="status" id="status">Startet …</div>
+  <div class="bar" id="bar"><i id="fill"></i></div>
+
+  <div class="foot">
+    <div id="lan"></div>
+    <div id="old" class="hidden">Dein bisheriger Spielstand vom PC wird beim ersten Start übernommen.</div>
+    <div>F11 = Vollbild an/aus &nbsp;·&nbsp; F10 = zurück zu diesem Menü</div>
+  </div>
+</div>
+<div class="ver" id="ver"></div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const btn = { solo: $('solo'), online: $('online'), duo: $('duo') };
+  btn.solo.onclick = () => window.apex.play('solo');
+  btn.online.onclick = () => window.apex.play('online');
+  btn.duo.onclick = () => window.apex.play('duo');
+  $('retry').onclick = () => window.apex.retry();
+  $('quit').onclick = () => window.apex.quit();
+
+  window.apex.onStatus((s) => {
+    const ready = s.phase === 'ready';
+    btn.solo.disabled = btn.online.disabled = !ready;
+    btn.duo.disabled = !ready || !s.duo;
+    btn.duo.querySelector('small').textContent = s.duo || !ready ? '2 Bildschirme, 2 Controller' : 'Zusatzdatei fehlt noch';
+    $('retry').classList.toggle('hidden', !(s.phase === 'busy' || s.phase === 'error'));
+    $('status').textContent = ready ? 'Bereit' + (s.version ? ' · Spiel-Version ' + s.version : '') : s.text;
+    const loading = s.phase === 'update' && /geladen/.test(s.text);
+    $('bar').style.visibility = loading ? 'visible' : 'hidden';
+    $('fill').style.width = Math.round((s.progress || 0) * 100) + '%';
+    if (loading) $('status').textContent = s.text + ' ' + Math.round((s.progress || 0) * 100) + ' %';
+    $('lan').innerHTML = ready && s.lan && s.lan.length ? 'Freunde im selben WLAN öffnen: <b>' + s.lan[0] + '</b>' : '';
+    $('old').classList.toggle('hidden', !s.oldSave);
+    $('ver').textContent = 'App ' + s.appVersion + (s.version ? ' · Spiel ' + s.version : '');
+    if (ready && !document.activeElement.matches('button:not(:disabled)')) btn.solo.focus();
+  });
+
+  // Controller: Steuerkreuz/Stick waehlt, A drueckt
+  let last = 0, prevA = false;
+  function pad() {
+    const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
+    if (p && document.hasFocus()) {
+      const list = [...document.querySelectorAll('button')].filter((b) => !b.disabled && !b.classList.contains('hidden'));
+      const i = list.indexOf(document.activeElement);
+      const y = p.axes[1] || 0, x = p.axes[0] || 0;
+      const down = (p.buttons[13] && p.buttons[13].pressed) || y > 0.6 || (p.buttons[15] && p.buttons[15].pressed) || x > 0.6;
+      const up = (p.buttons[12] && p.buttons[12].pressed) || y < -0.6 || (p.buttons[14] && p.buttons[14].pressed) || x < -0.6;
+      const now = performance.now();
+      if ((down || up) && now - last > 220) { last = now; const n = list[(Math.max(0, i) + (down ? 1 : list.length - 1)) % list.length]; if (n) n.focus(); }
+      const a = !!(p.buttons[0] && p.buttons[0].pressed);
+      if (a && !prevA && document.activeElement && document.activeElement.click) document.activeElement.click();
+      prevA = a;
+    }
+    requestAnimationFrame(pad);
+  }
+  requestAnimationFrame(pad);
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+{
+  "name": "apex-horizon",
+  "productName": "APEX HORIZON",
+  "version": "1.0.0",
+  "description": "APEX HORIZON als eigenes PC-Spiel",
+  "author": "APEX HORIZON",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-builder --win dir --x64",
+    "dist:win": "bash build-win.sh"
+  },
+  "dependencies": {
+    "classic-level": "^3.0.0"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "de.apexhorizon.game",
+    "productName": "APEX HORIZON",
+    "copyright": "APEX HORIZON",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "oldsave.js",
+      "launcher.html",
+      "icon.png",
+      "lib/**/*",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/classic-level/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../game",
+        "to": "game"
+      }
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    }
+  },
+  "repository": "https://github.com/rerichjonas10-create/Game"
+}
