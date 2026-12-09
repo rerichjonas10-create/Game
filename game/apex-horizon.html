@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.99 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.102 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -1780,7 +1780,7 @@ function p198Tick(dt) {
   const A = P198.ao;
   A.visible = !P198.off && car.visible && car.parent === scene;
   if (A.visible) {
-    if (P198.aoId !== curCar) { P198.aoId = curCar; const b = new THREE.Box3(); car.updateMatrixWorld(true); const q = car.quaternion.clone(); car.quaternion.identity(); car.updateMatrixWorld(true); b.setFromObject(shellGroup); car.quaternion.copy(q); car.updateMatrixWorld(true);
+    if (P198.aoId !== curCar) { P198.aoId = curCar; const b = new THREE.Box3(); car.updateMatrixWorld(true); const e0 = car.rotation.clone(); car.rotation.set(0, 0, 0); car.updateMatrixWorld(true); b.setFromObject(shellGroup); car.rotation.copy(e0); car.updateMatrixWorld(true);   // p208: Euler statt Quaternion (sonst Auto verkehrt herum)
       const w = Math.min(3.2, Math.max(1.2, b.max.x - b.min.x)), l = Math.min(7, Math.max(2, b.max.z - b.min.z)); A.scale.set(w * 1.12, 1, l * 1.08); }
     const g = groundAt(car.position.x, car.position.z, car.position.y + 0.6), h = Math.max(0, car.position.y - g);
     A.position.set(car.position.x, g, car.position.z); A.rotation.set(0, car.rotation.y, 0); A.material.opacity = 0.55 * Math.max(0, 1 - h / 2.5);
@@ -3149,6 +3149,215 @@ function p209Tick() {
   const p = P209.puddle; if (!p) return;
   const w = Math.min(1, Math.max(0, (typeof P195 !== 'undefined' && P195.wet) || 0)), op = 0.8 * Math.min(1, w * 1.4);
   p.material.opacity = op; p.visible = op > 0.02;
+}
+// ===== p210: Charaktere realistischer (Figuren-Thread, 08.12.2026) =====
+// Die 16 Meshy-Figuren sind aus Jonas' Originalen neu aufgebaut (fig-*.txt / npc-*.txt; Werkzeuge patches/p210-prep2.mjs, p210-charrig2.mjs, p210-all.sh):
+// Spielfigur 40.000 Dreiecke, Passant 14.000, Gesicht mit Vorrang, dazu je Figur eine Rauheits-Karte (Haut, Haare, Stoff, Schuhe) und eine Normal-Map
+// mit feiner Struktur; Texturnaehte repariert (keine dunklen Striche auf der Haut mehr), Fingerkuppen und Rockfalten haengen richtig am Skelett.
+// Dieses Modul macht das Licht dazu (nur Figuren-Materialien, Sonne / Schattenkarte / Tonemapping der Welt bleiben unberuehrt):
+// - p210Mesh (aus figRig / attachHero): Figuren empfangen Schatten von Haus, Auto, Baum; Rauheits-Karte gilt voll; Texturen anisotrop gefiltert.
+// - Figuren-Shader (onBeforeCompile, Schluessel |p210): feiner Eigenschatten der Spielfigur (Muetze aufs Gesicht, Arm auf den Koerper) aus einer
+//   eigenen Tiefenkarte (P210.rt, 1024 px auf 2,6 m, p210Self vor dem Hauptbild) + weiche Begrenzung sehr heller Stellen (helle Haut, weisse Kleidung
+//   bleichen in der Sonne nicht mehr aus; dunkle und mittlere Toene bleiben exakt gleich).
+// - p210Blobs: weiche Kontaktschatten unter beiden Fuessen und unter dem Koerper aller Figuren (eine Zeichnung, InstancedMesh).
+const P210 = { on: true, self: true, blob: true, T: 0.45, K: 3.0, size: 1024, half: 1.3, rigs: new Map(), n: 0, max: 192, err: null, A: 0.09,
+  u: { p210M: { value: new THREE.Matrix4() }, p210T: { value: null }, p210K: { value: new THREE.Vector4(0, 0.45, 3.0, 1 / 1024) } } };
+const _p210a = new THREE.Vector3(), _p210b = new THREE.Vector3(), _p210c = new THREE.Vector3(), _p210col = new THREE.Color(), _p210m = new THREE.Matrix4();
+function p210Ankle(scene) {   // Hoehe des Fussgelenks ueber der Sohle (Ruhelage, beim ersten Aufbau; Kopien erben den Wert ueber userData)
+  if (scene.userData.p210a) return scene.userData.p210a;
+  const y = p210Ankle0(scene); scene.userData.p210a = y; return y;
+}
+function p210Ankle0(scene) {
+  try { scene.updateWorldMatrix(true, true); const fl = scene.getObjectByName('FootL'), fr = scene.getObjectByName('FootR'); if (!fl || !fr) return P210.A;
+    const base = scene.parent ? scene.parent.getWorldPosition(_p210a).y : 0, y = Math.min(fl.getWorldPosition(_p210b).y, fr.getWorldPosition(_p210c).y) - base;
+    return y > 0.03 && y < 0.22 ? y : P210.A; } catch (e) { return P210.A; }
+}
+function p210Shader(sh) {
+  let v = sh.vertexShader, f = sh.fragmentShader; const out = 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );';
+  if (v.indexOf('#include <project_vertex>') < 0 || f.indexOf(out) < 0 || f.indexOf('#include <packing>') < 0) return;   // unbekannter Shader: unveraendert lassen
+  const U = P210.u; sh.uniforms.p210M = U.p210M; sh.uniforms.p210T = U.p210T; sh.uniforms.p210K = U.p210K;
+  v = v.replace('#include <common>', '#include <common>\nuniform mat4 p210M;\nvarying vec3 vP210;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\n\tvP210 = ( p210M * ( modelMatrix * vec4( transformed, 1.0 ) ) ).xyz;');
+  f = f.replace('#include <packing>', `#include <packing>
+uniform sampler2D p210T;
+uniform vec4 p210K;
+varying vec3 vP210;
+float p210Cmp( vec2 uv, float z ) { return step( z, unpackRGBAToDepth( texture2D( p210T, uv ) ) ); }
+float p210Lerp( vec2 uv, float z ) {
+	float ts = p210K.w; vec2 st = uv / ts - 0.5; vec2 fr = fract( st ); vec2 b = ( floor( st ) + 0.5 ) * ts;
+	return mix( mix( p210Cmp( b, z ), p210Cmp( b + vec2( ts, 0.0 ), z ), fr.x ), mix( p210Cmp( b + vec2( 0.0, ts ), z ), p210Cmp( b + vec2( ts, ts ), z ), fr.x ), fr.y );
+}
+float p210Sh( float nl ) {
+	if ( p210K.x <= 0.0 ) return 1.0;
+	vec3 c = vP210;
+	if ( c.x < 0.006 || c.x > 0.994 || c.y < 0.006 || c.y > 0.994 || c.z < 0.0 || c.z > 1.0 ) return 1.0;
+	float z = c.z - 0.0014 - 0.0042 * ( 1.0 - nl ) * ( 1.0 - nl ), o = p210K.w * 1.25;
+	float s = p210Lerp( c.xy + vec2( - o, - o ), z ) + p210Lerp( c.xy + vec2( o, - o ), z ) + p210Lerp( c.xy + vec2( - o, o ), z ) + p210Lerp( c.xy + vec2( o, o ), z );
+	return mix( 1.0, s * 0.25, p210K.x );
+}`);
+  const L = THREE.ShaderChunk.lights_fragment_begin, a = 'getDirectionalDirectLightIrradiance( directionalLight, geometry, directLight );';
+  if (L.indexOf(a) >= 0 && f.indexOf('#include <lights_fragment_begin>') >= 0)
+    f = f.replace('#include <lights_fragment_begin>', '#if NUM_DIR_LIGHTS > 0\n\tfloat p210S = p210Sh( saturate( dot( normal, directionalLights[ 0 ].direction ) ) );\n#else\n\tfloat p210S = 1.0;\n#endif\n' + L.replace(a, a + '\n\t\tdirectLight.color *= p210S;'));
+  // sehr helle Stellen weich begrenzen: Hauttoene (rot > blau) voll, neutrales Weiss nur knapp halb (weisse Kleidung bleibt weiss)
+  f = f.replace(out, out + '\n\tif ( p210K.z > 0.0 ) { float p210l = max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ); if ( p210l > p210K.y ) { float p210d = p210l - p210K.y, p210w = 0.45 + 0.55 * saturate( ( gl_FragColor.r - gl_FragColor.b ) / p210l * 3.0 ); gl_FragColor.rgb *= ( p210K.y + p210d / ( 1.0 + p210K.z * p210w * p210d ) ) / p210l; } }');
+  sh.vertexShader = v; sh.fragmentShader = f;
+}
+function p210Mesh(o, meshy) {   // je Mesh einer Figur (figRig, attachHero); meshy = neu aufgebaute Figur mit eigener Rauheits-Karte
+  o.receiveShadow = true;
+  const m = o.material; if (!m || !m.isMeshStandardMaterial) return;
+  if (meshy && m.roughnessMap) { m.roughness = 1; m.metalness = 0; }
+  if (m.userData.p210) return;
+  m.userData.p210 = 1; P210.n++;
+  const an = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t && t.image && t.anisotropy < an) { t.anisotropy = an; t.needsUpdate = true; }
+  const prev = m.onBeforeCompile, pk = m.customProgramCacheKey;
+  m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); try { p210Shader(sh); } catch (e) { P210.err = String(e); } };
+  m.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + '|p210'; };
+  m.needsUpdate = true;
+}
+function p210Reg(rig, ankle) {   // Figur anmelden (Kontaktschatten, Eigenschatten); je Szene gilt das neueste Rig
+  if (!rig || !rig.scene) return; rig.p210a = ankle || P210.A; rig.p210b = [rig.scene.getObjectByName('Hips'), rig.scene.getObjectByName('FootL'), rig.scene.getObjectByName('FootR')];
+  P210.rigs.set(rig.scene, rig);
+  if (P210.rigs.size > 400) for (const [sc] of P210.rigs) if (!sc.parent) P210.rigs.delete(sc);
+}
+function p210Vis(o) { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; }
+function p210Self() {   // Tiefenkarte der Spielfigur aus Sicht der Sonne, vor dem Hauptbild
+  const U = P210.u, rig = HERO.rig; let k = 0;
+  if (P210.on && P210.self && rig && rig.p210b && rig.p210b[0] && p195Hi() && sun.visible && sun.intensity > 0.08 && p210Vis(rig.scene)) k = Math.min(1, (sun.intensity - 0.08) / 0.4);
+  U.p210K.value.set(k, P210.T, P210.on ? P210.K : 0, 1 / P210.size);
+  if (k <= 0) return;
+  if (!P210.rt) { P210.rt = new THREE.WebGLRenderTarget(P210.size, P210.size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RGBAFormat }); P210.rt.texture.generateMipmaps = false; U.p210T.value = P210.rt.texture;
+    P210.cam = new THREE.OrthographicCamera(-P210.half, P210.half, P210.half, -P210.half, 0.5, 8.5);
+    P210.dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, skinning: true, side: THREE.DoubleSide }); P210.dm2 = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); }
+  const cam = P210.cam, c = rig.p210b[0].getWorldPosition(_p210a), d = _p210b.copy(sun.position).sub(sun.target.position).normalize();
+  cam.position.copy(c).addScaledVector(d, 4.5); cam.up.set(0, 1, 0); if (Math.abs(d.y) > 0.98) cam.up.set(0, 0, 1); cam.lookAt(c); cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+  U.p210M.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+  const ms = [], mats = [], hid = [];
+  rig.scene.traverse(o => { if (o.isMesh) { ms.push(o); mats.push(o.material); } else if ((o.isSprite || o.isLine || o.isPoints) && o.visible) hid.push(o); });
+  const prevRT = renderer.getRenderTarget(), au = renderer.shadowMap.autoUpdate, ca = renderer.getClearAlpha(); renderer.getClearColor(_p210col);
+  renderer.shadowMap.autoUpdate = false;
+  try { for (const o of ms) o.material = o.isSkinnedMesh ? P210.dm : P210.dm2; for (const o of hid) o.visible = false;
+    renderer.setRenderTarget(P210.rt); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(rig.scene, cam); }
+  finally { ms.forEach((o, i) => { o.material = mats[i]; }); for (const o of hid) o.visible = true; renderer.setRenderTarget(prevRT); renderer.setClearColor(_p210col, ca); renderer.shadowMap.autoUpdate = au; }
+}
+function p210Blobs() {   // Kontaktschatten: je Figur ein grosser unter dem Koerper und einer je Fuss (schwaecher, wenn der Fuss abhebt)
+  if (!P210.bm) {
+    const g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2); g.setAttribute('aK', new THREE.InstancedBufferAttribute(new Float32Array(P210.max), 1));
+    const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      vertexShader: 'attribute float aK;\nvarying vec2 vU;\nvarying float vK;\nvoid main() {\n\tvU = uv * 2.0 - 1.0;\n\tvec4 mv = modelViewMatrix * instanceMatrix * vec4( position, 1.0 );\n\tvK = aK * ( 1.0 - smoothstep( 45.0, 75.0, - mv.z ) );\n\tgl_Position = projectionMatrix * mv;\n}',
+      fragmentShader: 'varying vec2 vU;\nvarying float vK;\nvoid main() {\n\tfloat r = length( vU );\n\tfloat a = 1.0 - smoothstep( 0.0, 1.0, r );\n\tgl_FragColor = vec4( 0.0, 0.0, 0.0, a * a * vK );\n}' });
+    const m = new THREE.InstancedMesh(g, mat, P210.max); m.frustumCulled = false; m.renderOrder = 1; m.count = 0; m.matrixAutoUpdate = false; m.userData.p210 = 1; scene.add(m); P210.bm = m;
+  }
+  const bm = P210.bm, aK = bm.geometry.attributes.aK, arr = bm.instanceMatrix.array, cp = camera.position; let n = 0;
+  bm.visible = P210.on && P210.blob;
+  if (bm.visible) {
+    const put = (x, y, z, s, k) => { if (n >= P210.max) return; const o = n * 16; arr[o] = s; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0; arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0; arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = s; arr[o + 11] = 0; arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1; aK.array[n++] = k; };
+    for (const rig of P210.rigs.values()) { if (!rig.p210b[1] || !rig.p210b[2] || !rig.p210b[0] || !rig.scene.parent) continue;
+      if (rig === HERO.rig && !onFoot) continue;
+      const h = rig.p210b[0].matrixWorld.elements, l = rig.p210b[1].matrixWorld.elements, r = rig.p210b[2].matrixWorld.elements;
+      const dx = h[12] - cp.x, dz = h[14] - cp.z; if (dx * dx + dz * dz > 5600 || !p210Vis(rig.scene)) continue;
+      const A = rig.p210a, gy = Math.min(l[13], r[13]) - A; if (h[13] - gy < 0.5 || h[13] - gy > 1.6) continue;   // sitzt, liegt, schwimmt: keiner
+      put(h[12], gy + 0.02, h[14], 0.95, 0.34);
+      put(l[12], gy + 0.026, l[14], 0.4, 0.5 * Math.max(0, 1 - (l[13] - A - gy) / 0.16)); put(r[12], gy + 0.026, r[14], 0.4, 0.5 * Math.max(0, 1 - (r[13] - A - gy) / 0.16)); }
+  }
+  bm.count = n; bm.instanceMatrix.needsUpdate = true; aK.needsUpdate = true; P210.nb = n;
+}
+function p210Tick() { p210Blobs(); p210Self(); }
+// ---------------------------------------------------------------------------
+// p211 Grafik weiter (Fenster + Strand).
+//  - Fenster der Stadthaeuser: am Tag spiegeln die Scheiben Himmel und Nachbarhaeuser (glatt, leicht metallisch)
+//    statt flacher dunkler Flaechen. Maske je Fassadenstil (t.winTex aus facadeTexture), Shader-Zusatz verkettet.
+//  - Strand: Sand warm und nicht mehr ueberstrahlt weiss, dazu Strandleben: Sonnenschirme (gestreift), Liegen,
+//    Handtuecher, Rettungsturm, Volleyballnetz, Strandbaelle.
+// Debug: __apexDebug.P211 (off, win, sets).
+// ---------------------------------------------------------------------------
+const P211 = { off: false, win: 0, sets: 0, sand: 0, err: null, U: { p211R: { value: 0.05 }, p211M: { value: 0.6 } } };
+function p211WinPatch(m, tex) {   // Fensterflaechen glatt + spiegelnd
+  if (m.userData.p211) return; m.userData.p211 = 1;
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey;
+  m.onBeforeCompile = function (sh, r) {
+    if (prev) prev.call(this, sh, r);
+    sh.uniforms.p211Win = { value: tex }; sh.uniforms.p211R = P211.U.p211R; sh.uniforms.p211M = P211.U.p211M;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D p211Win; uniform float p211R; uniform float p211M;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n#ifdef USE_MAP\n  float p211w = smoothstep(0.3, 0.7, texture2D(p211Win, vUv).r);\n  roughnessFactor = mix(roughnessFactor, p211R, p211w); metalnessFactor = mix(metalnessFactor, p211M, p211w);\n#endif');
+  };
+  m.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : '') + '|p211'; };
+  m.needsUpdate = true; P211.win++;
+}
+function p211Windows(group) {
+  group.traverse(o => { const m = o.material; if (!o.isMesh || !m || Array.isArray(m) || !m.userData.litWin || !m.map || !m.map.winTex) return; p211WinPatch(m, m.map.winTex); });
+}
+// --- Strand
+function p211Geo(parts) {   // [{g: BufferGeometry (non-indexed or indexed), c: Color, m: Matrix4}] -> eine Geometrie mit Vertexfarben
+  const pos = [], nor = [], col = [], v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const { g, c, m } of parts) { const G = g.index ? g.toNonIndexed() : g, P = G.attributes.position, N = G.attributes.normal; nm.getNormalMatrix(m);
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m); n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); pos.push(v.x, v.y, v.z); nor.push(n.x, n.y, n.z); col.push(c.r, c.g, c.b); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g;
+}
+function p211Beach(group) {
+  if (!BEACH.h || typeof beachH !== 'function') return;
+  const WY = HARB ? HARB.WY : -1.4, r = rng(21101);
+  // freie, flache Sandplaetze nahe am Wasser
+  const spots = [], hAt = (x, z) => beachH(x, z);
+  for (let z = BEACH.z - 80; z <= BEACH.z + 60; z += 3) for (let x = BEACH.x - 85; x <= BEACH.x + 85; x += 3) {
+    const h = hAt(x, z); if (h === null || h < WY + 0.5 || h > WY + 4) continue;
+    const hx = hAt(x + 2, z), hz = hAt(x, z + 2); if (hx === null || hz === null || Math.abs(hx - h) > 0.5 || Math.abs(hz - h) > 0.5) continue;
+    spots.push([x + (r() - 0.5) * 2, z + (r() - 0.5) * 2, h]); }
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+  const used = [], free = (x, z, d) => used.every(([a, b]) => Math.hypot(a - x, b - z) > d);
+  const parts = [], C = (h) => new THREE.Color().set(h).convertSRGBToLinear(), M = (x, y, z, ry, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(sx, sy, sz));
+  const box = new THREE.BoxGeometry(1, 1, 1), cyl = new THREE.CylinderGeometry(0.035, 0.035, 1, 6), ball = new THREE.SphereGeometry(0.17, 10, 8);
+  const UMB = [['#d8342c', '#f4f0e6'], ['#1f5fb0', '#f4f0e6'], ['#f2b632', '#2f8f6a'], ['#e86a2c', '#f4f0e6'], ['#2fa3a8', '#f7e7c4'], ['#7a3fa0', '#f4f0e6']];
+  const TOWEL = ['#e2463c', '#3a7bd5', '#f0c23a', '#49a86e', '#e98bb7', '#f4f0e6', '#2fb3c0'];
+  const umbrella = (x, y, z, k) => {   // Mast + 12 Segmente abwechselnd gefaerbt
+    parts.push({ g: cyl, c: C('#d9d4c8'), m: M(x, y + 1.15, z, 0, 1, 2.3, 1) });
+    const [a, b] = UMB[k % UMB.length], R = 1.35, top = y + 2.45, low = y + 2.05;
+    for (let i = 0; i < 12; i++) { const a0 = i / 12 * Math.PI * 2, a1 = (i + 1) / 12 * Math.PI * 2, g = new THREE.BufferGeometry();
+      const p = [x, top, z, x + Math.cos(a1) * R, low, z + Math.sin(a1) * R, x + Math.cos(a0) * R, low, z + Math.sin(a0) * R];
+      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); parts.push({ g, c: C(i % 2 ? a : b), m: new THREE.Matrix4() }); }
+  };
+  const lounger = (x, y, z, ry) => {
+    parts.push({ g: box, c: C('#f2efe8'), m: M(x, y + 0.32, z, ry, 0.62, 0.06, 1.3) });
+    const back = new THREE.Matrix4().compose(new THREE.Vector3(x + Math.sin(ry) * 0.85, y + 0.55, z + Math.cos(ry) * 0.85), new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.9, ry, 0, 'YXZ')), new THREE.Vector3(0.62, 0.06, 0.6));
+    parts.push({ g: box, c: C('#f2efe8'), m: back });
+    for (const [lx, lz] of [[-0.27, -0.55], [0.27, -0.55], [-0.27, 0.5], [0.27, 0.5]]) parts.push({ g: box, c: C('#bfbab0'), m: M(x + lx * Math.cos(ry) + lz * Math.sin(ry), y + 0.15, z - lx * Math.sin(ry) + lz * Math.cos(ry), ry, 0.04, 0.3, 0.04) });
+  };
+  let sets = 0;
+  for (const [x, z, h] of spots) { if (sets >= 34) break; if (!free(x, z, 7)) continue; used.push([x, z]);
+    const ry = Math.PI + (r() - 0.5) * 0.6, k = Math.floor(r() * 99);   // Blick Richtung Wasser (Norden)
+    umbrella(x, h, z, k);
+    if (r() < 0.75) { lounger(x - 0.8, hAt(x - 0.8, z) ?? h, z + 0.3, ry); lounger(x + 0.8, hAt(x + 0.8, z) ?? h, z + 0.3, ry); }
+    else for (const dx of [-0.7, 0.7]) parts.push({ g: box, c: C(TOWEL[Math.floor(r() * TOWEL.length)]), m: M(x + dx, (hAt(x + dx, z + 0.6) ?? h) + 0.02, z + 0.6, ry + (r() - 0.5) * 0.3, 0.8, 0.015, 1.7) });
+    if (r() < 0.35) parts.push({ g: ball, c: C(['#e2463c', '#f0c23a', '#3a7bd5'][Math.floor(r() * 3)]), m: M(x + 1.8, h + 0.17, z - 1.2, 0) });
+    sets++; }
+  // einzelne Handtuecher
+  let tw = 0; for (const [x, z, h] of spots) { if (tw >= 22) break; if (!free(x, z, 3.5)) continue; used.push([x, z]); parts.push({ g: box, c: C(TOWEL[Math.floor(r() * TOWEL.length)]), m: M(x, h + 0.02, z, r() * 6.28, 0.8, 0.015, 1.7) }); tw++; }
+  // Rettungsturm + Volleyballnetz
+  const pick = (d) => spots.find(([x, z]) => free(x, z, d));
+  const T = pick(10); if (T) { const [x, z, h] = T; used.push([x, z]);
+    for (const [lx, lz] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) parts.push({ g: box, c: C('#e9e2d2'), m: M(x + lx, h + 1.3, z + lz, 0, 0.14, 2.6, 0.14) });
+    parts.push({ g: box, c: C('#d8342c'), m: M(x, h + 2.7, z, 0, 2.0, 0.12, 2.0) }); parts.push({ g: box, c: C('#f4f0e6'), m: M(x, h + 3.35, z, 0, 1.8, 1.2, 1.8) });
+    parts.push({ g: box, c: C('#d8342c'), m: M(x, h + 4.05, z, 0, 2.3, 0.12, 2.3) }); parts.push({ g: box, c: C('#d9d4c8'), m: M(x, h + 1.4, z + 1.6, 0, 0.5, 0.06, 2.8) });
+    for (const [lx, lz] of [[-0.95, 1], [0.95, 1]]) parts.push({ g: box, c: C('#e9e2d2'), m: M(x + lx, h + 3.3, z + lz * 0, 0, 0.08, 1.3, 1.9) }); }
+  const V = pick(12); if (V) { const [x, z, h] = V; used.push([x, z]);
+    for (const dx of [-4.5, 4.5]) parts.push({ g: cyl, c: C('#d9d4c8'), m: M(x + dx, h + 1.25, z, 0, 1.6, 2.5, 1.6) });
+    parts.push({ g: box, c: C('#26282b'), m: M(x, h + 2.05, z, 0, 9, 0.9, 0.02) }); parts.push({ g: box, c: C('#f4f0e6'), m: M(x, h + 2.48, z, 0, 9, 0.06, 0.04) });
+    parts.push({ g: ball, c: C('#f4f0e6'), m: M(x + 2, h + 0.17, z + 2.5, 0, 1.3, 1.3, 1.3) }); }
+  if (!parts.length) return;
+  const mesh = new THREE.Mesh(p211Geo(parts), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0, side: THREE.DoubleSide }));
+  mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); P211.sets = sets; P211.beach = mesh;
+}
+function p211Setup(group) {
+  if (P211.off) return;
+  try { p211Windows(group); } catch (e) { P211.err = e; console.error(e); }
+  try { p211Beach(group); } catch (e) { P211.err = e; console.error(e); }
+}
+function p211Tick() {   // Sand einmal abtoenen, sobald das Strandmodell geladen ist
+  if (P211.off || P211.sand || !BEACH.slot || !BEACH.slot.traverse) return;
+  P211.k = (P211.k || 0) + 1; if (P211.k % 30) return;
+  // Sand: nicht mehr weiss ueberstrahlt
+  { let big = null, nb = 0; BEACH.slot.traverse(o => { if (o.isMesh && o.geometry.attributes.position.count > nb) { nb = o.geometry.attributes.position.count; big = o; } }); P211.big = big;
+    if (big) for (const m of [].concat(big.material)) if (m && m.color) { m.color.multiply(new THREE.Color().set('#d8c7a6').convertSRGBToLinear().multiplyScalar(1.15)); m.roughness = 1; m.metalness = 0; if (m.envMapIntensity !== undefined) m.envMapIntensity = Math.min(m.envMapIntensity, 0.35); m.needsUpdate = true; P211.sand++; } }
 }
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
@@ -6643,7 +6852,8 @@ function figLoadNpcs() {
 function figRig(person, g, mn, mx, h) {   // wie attachHero, aber fuer beliebige Figur/Quelle
   const scene = THREE.SkeletonUtils.clone(g.scene); scene.position.set(0, 0, 0); scene.rotation.set(0, 0, 0);
   const hs = HERO.H * h / (mx - mn); scene.scale.setScalar(hs); scene.position.y = -mn * hs;
-  scene.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = o.material; if (m && !m.userData.fig) { m.userData.fig = 1; m.metalness = 0; m.roughness = 0.85; } } });
+  scene.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = o.material; if (m && !m.userData.fig) { m.userData.fig = 1; m.metalness = 0; m.roughness = 0.85; } p210Mesh(o, g !== FIG.jonasG); } });
+  const p210A = p210Ankle(scene);   // p210
   const src = person.src || PEOPLE[0], orig = src.scene; orig.updateMatrixWorld(true);
   const oInv = orig.getWorldQuaternion(new THREE.Quaternion()).invert(), rig = { scene, hs, bones: [], srcRoot: person.model };
   for (const [hN, s, d] of HERO_MAP) {
@@ -6658,7 +6868,7 @@ function figRig(person, g, mn, mx, h) {   // wie attachHero, aber fuer beliebige
   rig.srcHip0 = ob.getWorldPosition(new THREE.Vector3()).applyMatrix4(new THREE.Matrix4().copy(orig.matrixWorld).invert());
   rig.hip0 = scene.getObjectByName('Hips').position.clone(); rig.hipK = (rig.hip0.y - mn) / rig.srcHip0.y; rig.handR = scene.getObjectByName('HandR'); p174LegSetup(rig, person, orig, mn, mx); p174ArmSetup(rig, g !== FIG.jonasG, person);
   person.model.traverse(o => { if (o.isMesh) o.visible = false; });
-  person.root.add(scene); person.heroRig = rig;
+  person.root.add(scene); person.heroRig = rig; p210Reg(rig, p210A);
   try { heroRetarget(rig); } catch (e) { console.error(e); }
   return rig;
 }
@@ -10674,8 +10884,10 @@ function facadeTexture(st, seed) {
   for (let i = 0; i < 2500; i++) { g.fillStyle = 'rgba(' + (r() < 0.5 ? '0,0,0' : '255,255,255') + ',' + (r() * 0.05) + ')'; g.fillRect(r() * S, r() * S, 2, 2); }
   const cw = S / 4, rh = S / 4;
   const lc = document.createElement('canvas'); lc.width = lc.height = 64; const lg = lc.getContext('2d'); lg.fillStyle = '#000'; lg.fillRect(0, 0, 64, 64);   // beleuchtete Fenster (Nacht)
+  const wmc = document.createElement('canvas'); wmc.width = wmc.height = 128; const wmg = wmc.getContext('2d'); wmg.fillStyle = '#000'; wmg.fillRect(0, 0, 128, 128); wmg.fillStyle = '#fff';   // p211 Fenstermaske
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
     const wx = x * cw + cw * st.mx, wy = y * rh + rh * st.my, ww = cw * (1 - 2 * st.mx), wh = rh * (1 - 2 * st.my);
+    wmg.fillRect(wx / 2 + 0.5, wy / 2 + 0.5, ww / 2 - 1, wh / 2 - 1);   // p211
     if (r() < 0.42) { lg.fillStyle = ['#ffcf8a', '#ffe2b0', '#f6d7a0', '#cfe0ff'][Math.floor(r() * 4)]; lg.fillRect(wx / 4, wy / 4, ww / 4, wh / 4); }
     g.fillStyle = st.frame; g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
     const k = 0.7 + r() * 0.45, [a, b] = st.glass;
@@ -10692,6 +10904,7 @@ function facadeTexture(st, seed) {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const lt = new THREE.CanvasTexture(lc); lt.wrapS = lt.wrapT = THREE.RepeatWrapping; lt.encoding = THREE.sRGBEncoding; t.litTex = lt;
+  const wt = new THREE.CanvasTexture(wmc); wt.wrapS = wt.wrapT = THREE.RepeatWrapping; t.winTex = wt;   // p211
   return t;
 }
 
@@ -13200,6 +13413,7 @@ function buildCity() {
   p187Setup(group, boxes, floors, shops);
   try { p203Setup(group, boxes); } catch (e) { console.error(e); P203.on = false; }   // p203 Nachtclub
   p178Setup(group, boxes, floors, shops);
+  try { p211Setup(group); } catch (e) { console.error(e); }   // p211 Fenster + Strand
   try { p209Setup(group, boxes, busStops, [autoW && autoW.clear, MARKET_MODEL.clearW, tuneW && tuneW.clear, paintW && paintW.clear]); } catch (e) { P209.err = e; console.error(e); }   // p209 Palmen + Schilder
 
   // Verkehr und Fussgaenger
@@ -13725,6 +13939,7 @@ function pflTick(dt) {
 // Zerstoerbare Objekte: Laternen, Ampeln und Baeume knicken um, wenn man dagegen faehrt
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 function breakProp(b, dirX, dirZ, speed) {
+  if (!city.props || !city.props[b.kind]) { b.kind = ''; return; }   // p208: nicht umknickbar (z. B. p209-Palme/Schild) -> fest
   b.broken = true; glsPropBroken(b);
   city.boxes.splice(city.boxes.indexOf(b), 1);
   const meshes = city.props[b.kind], m = new THREE.Matrix4(), pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
@@ -17790,11 +18005,11 @@ function srcModelQ(bone, modelInvQ, out) { return bone.getWorldQuaternion(out).p
 function attachHero(person, peer) {   // peer: Kopie fuer einen anderen Spieler (Online), braucht das eigene Rig als Vorlage
   if (!HERO.gltf || (peer ? !HERO.rig : HERO.rig)) return null;
   const hs = HERO.H / (HERO.MAX_Y - HERO.MIN_Y); let scene;
-  if (peer) { scene = THREE.SkeletonUtils.clone(HERO.gltf.scene); scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; }); }
+  if (peer) { scene = THREE.SkeletonUtils.clone(HERO.gltf.scene); scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.receiveShadow = true; } }); }
   else { scene = HERO.gltf.scene; scene.scale.setScalar(hs); scene.position.y = -HERO.MIN_Y * hs;
-    scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const m = o.material; m.metalness = 0; m.roughness = 0.85; m.envMapIntensity = 0.6; } }); }
+    scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const m = o.material; m.metalness = 0; m.roughness = 0.85; m.envMapIntensity = 0.6; p210Mesh(o, !!FIG.jonasG && HERO.gltf !== FIG.jonasG); } }); }
   person.model.traverse(o => { if (o.isMesh) o.visible = false; });   // Quelle bleibt fuer die Animation, wird aber nicht gezeichnet
-  person.root.add(scene);
+  person.root.add(scene); const p210A = p210Ankle(scene);
   // Ruhelage der Quelle aus der unveraenderten Original-Szene
   const orig = PEOPLE[0].scene; orig.updateMatrixWorld(true);
   const oInv = orig.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -17817,6 +18032,7 @@ function attachHero(person, peer) {   // peer: Kopie fuer einen anderen Spieler 
   rig.handR = scene.getObjectByName('HandR');
   p174LegSetup(rig, person, orig, HERO.MIN_Y, HERO.MAX_Y); p174ArmSetup(rig, !!FIG.jonasG && HERO.gltf !== FIG.jonasG, person);
   if (peer) person.heroRig = rig; else HERO.rig = rig;
+  p210Reg(rig, p210A);
   return rig;
 }
 const _mInv = new THREE.Matrix4(), _mQ = new THREE.Quaternion();
@@ -20079,7 +20295,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -20197,7 +20413,7 @@ function frameBody(now) {
   if (acc > DT * 6) acc = 0;
 
   // Auto darstellen
-  car.position.set(st.x, car.position.y, st.z); car.rotation.y = st.yaw;
+  car.position.set(st.x, car.position.y, st.z); car.rotation.y = st.yaw; if (Math.abs(car.rotation.x) > 3 && Math.abs(car.rotation.z) > 3) car.rotation.x = car.rotation.z = 0   /* p208 */;
   const delta = st.steer * P.maxSteer;
   for (const w of wheels) { if (w.front) w.steer.rotation.y = -delta; w.spin.rotation.x = st.spin * P.wheelR / w.r; }
   steerWheel3D.rotation.z = -st.steer * 2.4;
@@ -20240,10 +20456,12 @@ function frameBody(now) {
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
   try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
   try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
+  try { p210Tick(); } catch (e) { P210.err = String(e && e.stack || e); if (!P210.logged) { P210.logged = 1; console.error(e); } }   // p210 Figuren: Kontaktschatten + Eigenschatten
   try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
   try { p205Tick(dtReal); } catch (e) { console.error(e); }   // p205 Spiegelbild + Details
   try { p207Tick(); } catch (e) { console.error(e); }   // p207 echte Spiegelung im Autolack
   try { p209Tick(); } catch (e) { console.error(e); }   // p209 Pfuetzen nur bei Naesse
+  try { p211Tick(); } catch (e) { console.error(e); }   // p211 Sand
   p204Render();   // p204 Nebel (ruft p200Render -> p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
