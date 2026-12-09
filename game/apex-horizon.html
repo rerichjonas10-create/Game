@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.101 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.103 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -3263,6 +3263,329 @@ function p210Blobs() {   // Kontaktschatten: je Figur ein grosser unter dem Koer
   bm.count = n; bm.instanceMatrix.needsUpdate = true; aK.needsUpdate = true; P210.nb = n;
 }
 function p210Tick() { p210Blobs(); p210Self(); }
+// ---------------------------------------------------------------------------
+// p211 Grafik weiter (Fenster + Strand).
+//  - Fenster der Stadthaeuser: am Tag spiegeln die Scheiben Himmel und Nachbarhaeuser (glatt, leicht metallisch)
+//    statt flacher dunkler Flaechen. Maske je Fassadenstil (t.winTex aus facadeTexture), Shader-Zusatz verkettet.
+//  - Strand: Sand warm und nicht mehr ueberstrahlt weiss, dazu Strandleben: Sonnenschirme (gestreift), Liegen,
+//    Handtuecher, Rettungsturm, Volleyballnetz, Strandbaelle.
+// Debug: __apexDebug.P211 (off, win, sets).
+// ---------------------------------------------------------------------------
+const P211 = { off: false, win: 0, sets: 0, sand: 0, err: null, U: { p211R: { value: 0.05 }, p211M: { value: 0.6 } } };
+function p211WinPatch(m, tex) {   // Fensterflaechen glatt + spiegelnd
+  if (m.userData.p211) return; m.userData.p211 = 1;
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey;
+  m.onBeforeCompile = function (sh, r) {
+    if (prev) prev.call(this, sh, r);
+    sh.uniforms.p211Win = { value: tex }; sh.uniforms.p211R = P211.U.p211R; sh.uniforms.p211M = P211.U.p211M;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D p211Win; uniform float p211R; uniform float p211M;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n#ifdef USE_MAP\n  float p211w = smoothstep(0.3, 0.7, texture2D(p211Win, vUv).r);\n  roughnessFactor = mix(roughnessFactor, p211R, p211w); metalnessFactor = mix(metalnessFactor, p211M, p211w);\n#endif');
+  };
+  m.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : '') + '|p211'; };
+  m.needsUpdate = true; P211.win++;
+}
+function p211Windows(group) {
+  group.traverse(o => { const m = o.material; if (!o.isMesh || !m || Array.isArray(m) || !m.userData.litWin || !m.map || !m.map.winTex) return; p211WinPatch(m, m.map.winTex); });
+}
+// --- Strand
+function p211Geo(parts) {   // [{g: BufferGeometry (non-indexed or indexed), c: Color, m: Matrix4}] -> eine Geometrie mit Vertexfarben
+  const pos = [], nor = [], col = [], v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const { g, c, m } of parts) { const G = g.index ? g.toNonIndexed() : g, P = G.attributes.position, N = G.attributes.normal; nm.getNormalMatrix(m);
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m); n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); pos.push(v.x, v.y, v.z); nor.push(n.x, n.y, n.z); col.push(c.r, c.g, c.b); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g;
+}
+function p211Beach(group) {
+  if (!BEACH.h || typeof beachH !== 'function') return;
+  const WY = HARB ? HARB.WY : -1.4, r = rng(21101);
+  // freie, flache Sandplaetze nahe am Wasser
+  const spots = [], hAt = (x, z) => beachH(x, z);
+  for (let z = BEACH.z - 80; z <= BEACH.z + 60; z += 3) for (let x = BEACH.x - 85; x <= BEACH.x + 85; x += 3) {
+    const h = hAt(x, z); if (h === null || h < WY + 0.5 || h > WY + 4) continue;
+    const hx = hAt(x + 2, z), hz = hAt(x, z + 2); if (hx === null || hz === null || Math.abs(hx - h) > 0.5 || Math.abs(hz - h) > 0.5) continue;
+    spots.push([x + (r() - 0.5) * 2, z + (r() - 0.5) * 2, h]); }
+  for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
+  const used = [], free = (x, z, d) => used.every(([a, b]) => Math.hypot(a - x, b - z) > d);
+  const parts = [], C = (h) => new THREE.Color().set(h).convertSRGBToLinear(), M = (x, y, z, ry, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(sx, sy, sz));
+  const box = new THREE.BoxGeometry(1, 1, 1), cyl = new THREE.CylinderGeometry(0.035, 0.035, 1, 6), ball = new THREE.SphereGeometry(0.17, 10, 8);
+  const UMB = [['#d8342c', '#f4f0e6'], ['#1f5fb0', '#f4f0e6'], ['#f2b632', '#2f8f6a'], ['#e86a2c', '#f4f0e6'], ['#2fa3a8', '#f7e7c4'], ['#7a3fa0', '#f4f0e6']];
+  const TOWEL = ['#e2463c', '#3a7bd5', '#f0c23a', '#49a86e', '#e98bb7', '#f4f0e6', '#2fb3c0'];
+  const umbrella = (x, y, z, k) => {   // Mast + 12 Segmente abwechselnd gefaerbt
+    parts.push({ g: cyl, c: C('#d9d4c8'), m: M(x, y + 1.15, z, 0, 1, 2.3, 1) });
+    const [a, b] = UMB[k % UMB.length], R = 1.35, top = y + 2.45, low = y + 2.05;
+    for (let i = 0; i < 12; i++) { const a0 = i / 12 * Math.PI * 2, a1 = (i + 1) / 12 * Math.PI * 2, g = new THREE.BufferGeometry();
+      const p = [x, top, z, x + Math.cos(a1) * R, low, z + Math.sin(a1) * R, x + Math.cos(a0) * R, low, z + Math.sin(a0) * R];
+      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); parts.push({ g, c: C(i % 2 ? a : b), m: new THREE.Matrix4() }); }
+  };
+  const lounger = (x, y, z, ry) => {
+    parts.push({ g: box, c: C('#f2efe8'), m: M(x, y + 0.32, z, ry, 0.62, 0.06, 1.3) });
+    const back = new THREE.Matrix4().compose(new THREE.Vector3(x + Math.sin(ry) * 0.85, y + 0.55, z + Math.cos(ry) * 0.85), new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.9, ry, 0, 'YXZ')), new THREE.Vector3(0.62, 0.06, 0.6));
+    parts.push({ g: box, c: C('#f2efe8'), m: back });
+    for (const [lx, lz] of [[-0.27, -0.55], [0.27, -0.55], [-0.27, 0.5], [0.27, 0.5]]) parts.push({ g: box, c: C('#bfbab0'), m: M(x + lx * Math.cos(ry) + lz * Math.sin(ry), y + 0.15, z - lx * Math.sin(ry) + lz * Math.cos(ry), ry, 0.04, 0.3, 0.04) });
+  };
+  let sets = 0;
+  for (const [x, z, h] of spots) { if (sets >= 34) break; if (!free(x, z, 7)) continue; used.push([x, z]);
+    const ry = Math.PI + (r() - 0.5) * 0.6, k = Math.floor(r() * 99);   // Blick Richtung Wasser (Norden)
+    umbrella(x, h, z, k);
+    if (r() < 0.75) { lounger(x - 0.8, hAt(x - 0.8, z) ?? h, z + 0.3, ry); lounger(x + 0.8, hAt(x + 0.8, z) ?? h, z + 0.3, ry); }
+    else for (const dx of [-0.7, 0.7]) parts.push({ g: box, c: C(TOWEL[Math.floor(r() * TOWEL.length)]), m: M(x + dx, (hAt(x + dx, z + 0.6) ?? h) + 0.02, z + 0.6, ry + (r() - 0.5) * 0.3, 0.8, 0.015, 1.7) });
+    if (r() < 0.35) parts.push({ g: ball, c: C(['#e2463c', '#f0c23a', '#3a7bd5'][Math.floor(r() * 3)]), m: M(x + 1.8, h + 0.17, z - 1.2, 0) });
+    sets++; }
+  // einzelne Handtuecher
+  let tw = 0; for (const [x, z, h] of spots) { if (tw >= 22) break; if (!free(x, z, 3.5)) continue; used.push([x, z]); parts.push({ g: box, c: C(TOWEL[Math.floor(r() * TOWEL.length)]), m: M(x, h + 0.02, z, r() * 6.28, 0.8, 0.015, 1.7) }); tw++; }
+  // Rettungsturm + Volleyballnetz
+  const pick = (d) => spots.find(([x, z]) => free(x, z, d));
+  const T = pick(10); if (T) { const [x, z, h] = T; used.push([x, z]);
+    for (const [lx, lz] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) parts.push({ g: box, c: C('#e9e2d2'), m: M(x + lx, h + 1.3, z + lz, 0, 0.14, 2.6, 0.14) });
+    parts.push({ g: box, c: C('#d8342c'), m: M(x, h + 2.7, z, 0, 2.0, 0.12, 2.0) }); parts.push({ g: box, c: C('#f4f0e6'), m: M(x, h + 3.35, z, 0, 1.8, 1.2, 1.8) });
+    parts.push({ g: box, c: C('#d8342c'), m: M(x, h + 4.05, z, 0, 2.3, 0.12, 2.3) }); parts.push({ g: box, c: C('#d9d4c8'), m: M(x, h + 1.4, z + 1.6, 0, 0.5, 0.06, 2.8) });
+    for (const [lx, lz] of [[-0.95, 1], [0.95, 1]]) parts.push({ g: box, c: C('#e9e2d2'), m: M(x + lx, h + 3.3, z + lz * 0, 0, 0.08, 1.3, 1.9) }); }
+  const V = pick(12); if (V) { const [x, z, h] = V; used.push([x, z]);
+    for (const dx of [-4.5, 4.5]) parts.push({ g: cyl, c: C('#d9d4c8'), m: M(x + dx, h + 1.25, z, 0, 1.6, 2.5, 1.6) });
+    parts.push({ g: box, c: C('#26282b'), m: M(x, h + 2.05, z, 0, 9, 0.9, 0.02) }); parts.push({ g: box, c: C('#f4f0e6'), m: M(x, h + 2.48, z, 0, 9, 0.06, 0.04) });
+    parts.push({ g: ball, c: C('#f4f0e6'), m: M(x + 2, h + 0.17, z + 2.5, 0, 1.3, 1.3, 1.3) }); }
+  if (!parts.length) return;
+  const mesh = new THREE.Mesh(p211Geo(parts), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0, side: THREE.DoubleSide }));
+  mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); P211.sets = sets; P211.beach = mesh;
+}
+function p211Setup(group) {
+  if (P211.off) return;
+  try { p211Windows(group); } catch (e) { P211.err = e; console.error(e); }
+  try { p211Beach(group); } catch (e) { P211.err = e; console.error(e); }
+}
+function p211Tick() {   // Sand einmal abtoenen, sobald das Strandmodell geladen ist
+  if (P211.off || P211.sand || !BEACH.slot || !BEACH.slot.traverse) return;
+  P211.k = (P211.k || 0) + 1; if (P211.k % 30) return;
+  // Sand: nicht mehr weiss ueberstrahlt
+  { let big = null, nb = 0; BEACH.slot.traverse(o => { if (o.isMesh && o.geometry.attributes.position.count > nb) { nb = o.geometry.attributes.position.count; big = o; } }); P211.big = big;
+    if (big) for (const m of [].concat(big.material)) if (m && m.color) { m.color.multiply(new THREE.Color().set('#d8c7a6').convertSRGBToLinear().multiplyScalar(1.15)); m.roughness = 1; m.metalness = 0; if (m.envMapIntensity !== undefined) m.envMapIntensity = Math.min(m.envMapIntensity, 0.35); m.needsUpdate = true; P211.sand++; } }
+}
+// ===== p212: Charaktere, Teil 2 (Figuren-Thread, 09.12.2026) =====
+// Jonas (08.12.): "mache auch das sich die Haare so bewegen beim Kopf umdrehen so als waeren das ganz viele einzelne haare", dazu Haarglanz, Hautschimmer, Blicke.
+// Die Figurendateien tragen dafuer neue Daten (Werkzeuge patches/p212-prep2.mjs, p212-charrig2.mjs, p212-all.sh):
+//   - Rauheits-Karte ist farbig: Gruen = Rauheit, Rot = Haut, Blau = Haar (auch das lange Haar auf Schultern und Ruecken). Kennzeichen: scene.userData.p212.
+//   - Lena, Valeria, Mia, Geist (offenes Haar): je Punkt _hair = (wie stark er mitschwingt, Straehne, Laenge unter dem Ohr, Winkel um den Kopf)
+//     und drei Hilfsknochen Hair1..3 in Kopfmitte (Kinder des Kopfes, ohne eigene Gewichte).
+// Dieses Modul:
+//   - p212Hair (am Ende von heroRetarget): Ruhelage ist immer die gewoehnliche Haltung der Figur (nichts reisst, nichts taucht ein). Dazu kommt nur der Schwung:
+//     Hair1 / Hair2 = wie weit ein schneller / ein traeger Folger hinter dem Kopf herhinkt (gedaempfte Federn; angestossen von Kopf- und Koerperdrehung,
+//     Beschleunigung beim Loslaufen, Bremsen, Schritten und vom Fahrtwind zu Fuss, auf Motorrad und Quad; nicht im geschlossenen Auto).
+//     Hair3 = Haar, das auf Schultern und Ruecken liegt: hinkt dem Oberkoerper nach und wird von einer Kopfdrehung kurz ein Stueck mitgezogen.
+//     Die drei Knochen tragen nur diese kleinen Drehungen um die Kopfmitte (ohne Schwung = keine Drehung).
+//   - Shader (Schluessel |p212 / |p212h, nach p210): jeder Haarpunkt mischt schnell und traege je nach Straehne und Laenge -> Straehnen schwingen verschieden;
+//     wie sehr ein Punkt am Kopf oder am Koerper haengt, sagen seine Gelenk-Gewichte. Bewegung zur Koerperachse hin wird gedaempft (Haar taucht nicht in Hals und
+//     Schultern). Haarglanz als Band quer zu den Straehnen (Kajiya-Kay, zwei Lagen), Haut: warmer Saum an der Schattengrenze, zweiter enger Glanz, heller Rand.
+//     Das Tiefenbild fuer den Eigenschatten der Spielfigur (P210.dm) bekommt dieselbe Haarbewegung.
+//   - p212Look: Passanten schauen nicht mehr starr, sondern in Blicken (auch zum vorbeifahrenden Fahrzeug); der Oberkoerper dreht ein Stueck mit (K.lc, im Gangmodell).
+// Debug: __apexDebug.P212 (on, dyn, gloss, skin, look, K, err, n = Materialien, nh = davon mit Haar, sim = gerechnete Figuren im letzten Bild).
+const P212 = { on: true, dyn: true, gloss: true, skin: true, look: true, err: null, n: 0, nh: 0, sim: 0, simN: 0, T: 0, TP: 0, ldt: 0.016, amb: 0, wx: 1, wz: 0,
+  // w0 / z: Eigenfrequenz (1/s) und Daempfung der Folger [schnell am Kopf, traege am Kopf, am Koerper]; acc: Ausschlag je m/s2 Beschleunigung (rad), af: wie schnell
+  // die Beschleunigung geglaettet wird (1/s; das Wippen des Kopfes bei jedem Schritt soll das Haar nicht durchschuetteln), amax: Obergrenze (m/s2);
+  // wind: Ausschlag im vollen Fahrtwind (rad) ab vw (m/s), gust: Flattern als Anteil davon; xw, xz, yw, drag: Mitziehen bei Kopfdrehung; max: groesster Ausschlag (rad)
+  // amb: leichter Wind auch im Stehen (rad; Richtung und Staerke wie in den Baeumen von p206, bei Regen mehr, nicht in Innenraeumen)
+  K: { w0: [11, 6.5, 7.5], z: [0.42, 0.34, 0.4], acc: [0.02, 0.035, 0.03], af: 6, amax: 6, wind: [0.3, 0.5, 0.42], vw: 26, gust: 0.28, max: 0.6, far: 38, xw: 7, xz: 0.45, yw: 2.4, drag: 0.55, lc: 0.22, amb: [0.03, 0.055, 0.045] },   // lc: Anteil des Blicks, den der Oberkoerper mitdreht
+  u: { p212K: { value: new THREE.Vector4(1, 1, 1, 0) },   // x Haarglanz, y Hautschimmer, z Haare schwingen (an/aus)
+    p212G: { value: new THREE.Vector4(0.09, 0.55, 0.8, 0.6) },   // Haar: x schmales helles Band, y breites Band in Haarfarbe, z Glanz vom Himmelslicht, w wie stark der gewoehnliche Glanz weicht
+    p212S: { value: new THREE.Vector4(0.10, 0.28, 0.55, 0.3) } } };   // Haut: x warmer Saum an der Schattengrenze, y heller Rand zur Sonne, z zweiter enger Glanz, w heller Rand im Himmelslicht
+const _p2p = new THREE.Vector3(), _p2v = new THREE.Vector3(), _p2a = new THREE.Vector3(), _p2s = new THREE.Vector3(), _p2x = new THREE.Vector3(),
+  _p2qh = new THREE.Quaternion(), _p2qc = new THREE.Quaternion(), _p2qt = new THREE.Quaternion(), _p2q = new THREE.Quaternion(), _p2qi = new THREE.Quaternion(), _p2qr = new THREE.Quaternion(), _p2qd = new THREE.Quaternion();
+// Haarbewegung im Vertex-Shader (Figuren-Material und Tiefenbild des Eigenschattens). I = (Kopf, Hair1, Hair2, Hair3) als Knochen-Nummern, J = (Hals, Kopfmitte in der Bindelage)
+function p212Vert(v, sh, I, J) {
+  if (v.indexOf('#include <skinning_vertex>') < 0 || v.indexOf('#include <common>') < 0) return v;
+  sh.uniforms.p212I = I; sh.uniforms.p212J = J; sh.uniforms.p212K = P212.u.p212K;
+  return v.replace('#include <common>', '#include <common>\n#ifdef USE_SKINNING\nattribute vec4 _hair;\nuniform vec4 p212I;\nuniform vec4 p212J;\nuniform vec4 p212K;\n#endif')
+    .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+#ifdef USE_SKINNING
+	if ( _hair.x > 0.004 && p212K.z > 0.0 && p212I.x >= 0.0 ) {
+		mat4 p212h = getBoneMatrix( p212I.x );
+		vec3 p212q = skinned.xyz - p212h[ 3 ].xyz;
+		vec4 p212b = vec4( vec3( dot( p212h[ 0 ].xyz, p212q ), dot( p212h[ 1 ].xyz, p212q ), dot( p212h[ 2 ].xyz, p212q ) ) / dot( p212h[ 0 ].xyz, p212h[ 0 ].xyz ), 1.0 );
+		vec3 p212a = ( getBoneMatrix( p212I.y ) * p212b ).xyz;
+		vec3 p212c = ( getBoneMatrix( p212I.z ) * p212b ).xyz;
+		vec3 p212e = ( getBoneMatrix( p212I.w ) * p212b ).xyz;
+		float p212m = clamp( 0.5 + 0.8 * ( _hair.y - 0.5 ) + 0.3 * ( _hair.z - 0.5 ), 0.0, 1.0 );
+		float p212v = clamp( dot( skinWeight, vec4( equal( skinIndex, vec4( p212I.x ) ) ) ) + 0.5 * dot( skinWeight, vec4( equal( skinIndex, vec4( p212J.x ) ) ) ), 0.0, 1.0 );
+		vec3 p212d = mix( ( p212e - skinned.xyz ) * ( 0.6 + 0.5 * _hair.y ), mix( p212a, p212c, p212m ) - skinned.xyz, p212v );
+		vec3 p212r = skinned.xyz - ( p212h * vec4( p212J.yzw, 1.0 ) ).xyz;
+		p212r.y = 0.0;
+		float p212l = length( p212r );
+		if ( p212l > 0.0001 ) { p212r /= p212l; p212d -= p212r * ( min( 0.0, dot( p212d, p212r ) ) * 0.8 ); }
+		transformed += ( bindMatrixInverse * vec4( p212d * ( _hair.x * p212K.z ), 0.0 ) ).xyz;
+	}
+#endif`);
+}
+function p212Idx(o) {   // Knochen-Nummern und Kopfmitte einer Figur mit schwingendem Haar, sonst null
+  const g = o.geometry; if (!o.isSkinnedMesh || !o.skeleton || !g || !g.attributes._hair) return null;
+  const bn = o.skeleton.bones, a = ['Head', 'Hair1', 'Hair2', 'Hair3', 'Neck'].map(n => bn.findIndex(b => b.name === n)); if (!a.every(i => i >= 0)) return null;
+  const e = o.skeleton.boneInverses[a[1]].elements;
+  return { I: new THREE.Vector4(a[0], a[1], a[2], a[3]), J: new THREE.Vector4(a[4], -e[12], -e[13], -e[14]) };
+}
+function p212Shader(sh, IJ) {
+  let v = sh.vertexShader, f = sh.fragmentShader;
+  for (const s of ['#include <packing>', '#include <roughnessmap_fragment>', '#include <lights_physical_pars_fragment>', '#include <lights_physical_fragment>', '#include <lights_fragment_end>']) if (f.indexOf(s) < 0) return;   // unbekannter Shader: unveraendert lassen
+  sh.uniforms.p212K = P212.u.p212K; sh.uniforms.p212G = P212.u.p212G; sh.uniforms.p212S = P212.u.p212S;
+  f = f.replace('#include <packing>', `#include <packing>
+uniform vec4 p212K;
+uniform vec4 p212G;
+uniform vec4 p212S;
+float p212Hr = 0.0;
+float p212Sk = 0.0;
+vec3 p212T1 = vec3( 0.0, 1.0, 0.0 );
+vec3 p212T2 = vec3( 0.0, 1.0, 0.0 );
+vec3 p212Hc = vec3( 0.0 );`);
+  f = f.replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
+void p212Direct( const in IncidentLight directLight, const in GeometricContext geometry, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	RE_Direct_Physical( directLight, geometry, material, reflectedLight );
+	float p212nl = dot( geometry.normal, directLight.direction );
+	if ( p212Hr > 0.0 ) {
+		vec3 p212h = normalize( directLight.direction + geometry.viewDir );
+		float p212a = dot( p212T1, p212h ), p212b = dot( p212T2, p212h );
+		float p212s1 = pow( sqrt( max( 0.0, 1.0 - p212a * p212a ) ), 90.0 ), p212s2 = pow( sqrt( max( 0.0, 1.0 - p212b * p212b ) ), 16.0 );
+		reflectedLight.directSpecular += directLight.color * ( saturate( p212nl * 0.7 + 0.3 ) * p212Hr ) * ( vec3( p212G.x * p212s1 ) + p212Hc * ( p212G.y * p212s2 / ( 1.0 + 1.5 * max( p212Hc.r, max( p212Hc.g, p212Hc.b ) ) ) ) );
+	}
+	if ( p212Sk > 0.0 ) {
+		float p212t = smoothstep( -0.25, 0.02, p212nl ) * ( 1.0 - smoothstep( 0.02, 0.32, p212nl ) );
+		float p212r = pow( 1.0 - saturate( dot( geometry.normal, geometry.viewDir ) ), 3.5 ) * saturate( p212nl * 0.6 + 0.4 );
+		reflectedLight.directDiffuse += directLight.color * material.diffuseColor * ( vec3( 0.85, 0.24, 0.12 ) * ( p212t * p212S.x ) + vec3( p212r * p212S.y ) ) * p212Sk;
+		reflectedLight.directSpecular += directLight.color * ( saturate( p212nl ) * PI * p212S.z * p212Sk ) * BRDF_Specular_GGX( directLight, geometry.viewDir, geometry.normal, vec3( 0.04 ), 0.30 );
+	}
+}
+#undef RE_Direct
+#define RE_Direct p212Direct`);
+  f = f.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+#ifdef USE_ROUGHNESSMAP
+	p212Hr = smoothstep( 0.3, 0.7, texelRoughness.b ) * p212K.x;
+	p212Sk = smoothstep( 0.3, 0.7, texelRoughness.r ) * p212K.y;
+#endif`);
+  f = f.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+	if ( p212Hr > 0.0 ) {
+		p212Hc = diffuseColor.rgb;
+		vec3 p212d = normalize( ( viewMatrix * vec4( 0.0, -1.0, 0.0, 0.0 ) ).xyz );
+		vec3 p212t = p212d - normal * dot( p212d, normal );
+		float p212l = length( p212t );
+		p212Hr *= smoothstep( 0.12, 0.45, p212l );
+		p212t /= max( p212l, 0.0001 );
+		float p212j = ( sqrt( dot( diffuseColor.rgb, vec3( 0.3333 ) ) ) - 0.3 ) * 0.9;
+		p212T1 = normalize( p212t + normal * ( 0.10 + p212j ) );
+		p212T2 = normalize( p212t + normal * ( -0.16 + p212j ) );
+		material.specularRoughness = mix( material.specularRoughness, 0.85, p212G.w * min( 1.0, p212Hr ) );
+	}`);
+  f = f.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+#if defined( RE_IndirectDiffuse )
+	if ( p212Hr > 0.0 ) {
+		vec3 p212h = normalize( normalize( ( viewMatrix * vec4( 0.25, 1.0, 0.1, 0.0 ) ).xyz ) + geometry.viewDir );
+		float p212a = dot( p212T2, p212h );
+		reflectedLight.indirectSpecular += irradiance * p212Hc * ( RECIPROCAL_PI * p212G.z * p212Hr * pow( sqrt( max( 0.0, 1.0 - p212a * p212a ) ), 14.0 ) / ( 1.0 + 1.5 * max( p212Hc.r, max( p212Hc.g, p212Hc.b ) ) ) );
+	}
+	if ( p212Sk > 0.0 ) reflectedLight.indirectDiffuse += irradiance * material.diffuseColor * ( RECIPROCAL_PI * p212S.w * p212Sk * pow( 1.0 - saturate( dot( geometry.normal, geometry.viewDir ) ), 3.5 ) );
+#endif`);
+  if (IJ) v = p212Vert(v, sh, { value: IJ.I }, { value: IJ.J });
+  sh.vertexShader = v; sh.fragmentShader = f;
+}
+function p212Mesh(o, meshy, root) {   // je Mesh einer Figur (figRig, attachHero), nach p210Mesh; nur neu aufgebaute Figuren mit farbiger Rauheits-Karte
+  const m = o.material; if (!meshy || !m || !m.isMeshStandardMaterial || !m.roughnessMap || !(root && root.userData && root.userData.p212)) return;
+  if (m.userData.p212) return;
+  m.userData.p212 = 1; P212.n++;
+  m.metalnessMap = null; m.metalness = 0;   // Blau der Karte ist die Haar-Maske, kein Metall
+  const I = p212Idx(o); if (I) P212.nh++;
+  const prev = m.onBeforeCompile, pk = m.customProgramCacheKey;
+  m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); try { p212Shader(sh, I); } catch (e) { P212.err = String(e); } };
+  m.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + (I ? '|p212h' : '|p212'); };
+  m.needsUpdate = true;
+}
+function p212Reg(rig) {   // Figur mit schwingendem Haar anmelden (figRig, attachHero)
+  if (!rig || !rig.scene) return; rig.p212 = null;
+  const sc = rig.scene, hd = sc.getObjectByName('Head'), ch = sc.getObjectByName('Chest'), b = [1, 2, 3].map(i => sc.getObjectByName('Hair' + i));
+  if (!hd || !ch || b.some(x => !x)) return;
+  let ij = null; sc.traverse(o => { if (!ij && o.isSkinnedMesh) ij = p212Idx(o); }); if (!ij) return;
+  const Q = () => new THREE.Quaternion(), V = () => new THREE.Vector3();
+  // q / w: Lage und Drehgeschwindigkeit der drei Folger (Welt): [schnell am Kopf, traege am Kopf, am Koerper]; x, y: Kopf gegen Brust, schnell und sehr traege verfolgt
+  rig.p212 = { hd, ch, b, I: ij.I, J: ij.J, q: [Q(), Q(), Q()], w: [V(), V(), V()], x: Q(), xw: V(), y: Q(), yw: V(), p: V(), v: V(), a: V(), t: 0, tp: 0, pd: 0.016, ok: false, ph: Math.random() * 20 };
+}
+function p212Air(rig) {   // weht der Fahrtwind an die Haare? Spielfigur im geschlossenen Auto: nein
+  if (rig !== HERO.rig || onFoot) return 1;
+  const info = typeof CAR_INFO !== 'undefined' && CAR_INFO[curCar]; return info && info.bike ? 1 : 0;
+}
+function p212Spring(q, w, qt, w0, z, h, tx, tz) {   // q folgt qt wie eine gedaempfte Feder; tx, tz = zusaetzlicher Anstoss um die waagerechten Achsen
+  _p2q.copy(q).invert().premultiply(qt); if (_p2q.w < 0) { _p2q.x = -_p2q.x; _p2q.y = -_p2q.y; _p2q.z = -_p2q.z; _p2q.w = -_p2q.w; }   // Drehung von q zum Ziel
+  const sl = Math.hypot(_p2q.x, _p2q.y, _p2q.z), an = sl > 1e-6 ? 2 * Math.atan2(sl, _p2q.w) / sl : 2, k = w0 * w0, c = 2 * z * w0;
+  w.x += (k * _p2q.x * an - c * w.x + tx) * h; w.y += (k * _p2q.y * an - c * w.y) * h; w.z += (k * _p2q.z * an - c * w.z + tz) * h;
+  const wl = w.length(); if (wl > 1e-6) { _p2q.setFromAxisAngle(_p2x.copy(w).divideScalar(wl), wl * h); q.premultiply(_p2q).normalize(); }
+}
+function p212Out(S) {   // Stand der Folger als kleine Drehungen in die drei Hilfsknochen schreiben (Kopf _p2qh, Brust _p2qc, _p2qi = Kopf umgekehrt)
+  S.b[0].quaternion.copy(_p2qi).multiply(S.q[0]); S.b[1].quaternion.copy(_p2qi).multiply(S.q[1]);
+  _p2q.copy(S.y).invert().premultiply(S.x); _p2qt.set(0, 0, 0, 1).slerp(_p2q, P212.K.drag);   // Kopfdrehung zieht aufliegendes Haar ein Stueck mit (klingt wieder ab)
+  _p2qd.copy(_p2qc).invert(); _p2q.copy(_p2qc).multiply(_p2qt).multiply(_p2qd).multiply(S.q[2]).multiply(_p2qd);   // ... und es hinkt dem Oberkoerper nach
+  S.b[2].quaternion.copy(_p2qi).multiply(_p2q).multiply(_p2qh);
+}
+function p212Hair(rig) {   // am Ende von heroRetarget (Welt-Matrizen der Knochen sind frisch)
+  const S = rig.p212, K = P212.K; if (!S) return;
+  const now = P212.T, dt = now - S.t;   // Spielzeit (p212Time), nicht die Uhr: bei Pause und Zeitlupe steht bzw. bremst auch das Haar
+  S.hd.matrixWorld.decompose(_p2p, _p2qh, _p2s); S.ch.matrixWorld.decompose(_p2x, _p2qc, _p2s);
+  _p2qi.copy(_p2qh).invert(); _p2qr.copy(_p2qc).invert().multiply(_p2qh);
+  const cp = camera.position, dx = _p2p.x - cp.x, dy = _p2p.y - cp.y, dz = _p2p.z - cp.z;
+  const live = P212.on && P212.dyn && S.ok && dt < 0.25 && dx * dx + dy * dy + dz * dz < K.far * K.far && _p2x.subVectors(_p2p, S.p).lengthSq() < 9 && p195Hi();
+  if (live && dt < 0.0005) { p212Out(S); return; }   // zweiter Aufruf im selben Bild: Stand nur neu an den Kopf haengen
+  S.t = now;
+  if (!live) {   // weit weg, erstes Bild, Sprung an einen anderen Ort, Effekte niedrig: ohne Schwung in die Ruhelage
+    S.q[0].copy(_p2qh); S.q[1].copy(_p2qh); S.q[2].copy(_p2qc); S.x.copy(_p2qr); S.y.copy(_p2qr); S.xw.set(0, 0, 0); S.yw.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) { S.w[k].set(0, 0, 0); S.b[k].quaternion.set(0, 0, 0, 1); }
+    S.p.copy(_p2p); S.v.set(0, 0, 0); S.a.set(0, 0, 0); S.tp = P212.TP; S.pd = 0.016; S.ok = true; return;
+  }
+  P212.simN++;
+  // Tempo und Beschleunigung des Kopfes. Wichtig: durch die Zeit teilen, um die sich die Figur wirklich bewegt hat. Die Spielfigur (und ihr Fahrzeug) rueckt in
+  // festen Physik-Schritten vor (0, 1 oder 2 je Bild), Passanten um hoechstens 0,05 s je Bild. Mit der Bildzeit geteilt gaebe das bei jedem Ruckler einen Schlag im Haar.
+  const pd = rig === HERO.rig ? P212.TP - S.tp : Math.min(dt, 0.05);
+  if (pd > 1e-4) { _p2v.subVectors(_p2p, S.p).divideScalar(pd); _p2a.subVectors(_p2v, S.v).divideScalar(0.5 * (pd + S.pd)); if (_p2a.lengthSq() > 900) _p2a.setLength(30);
+    S.a.lerp(_p2a, 1 - Math.exp(-pd * K.af)); S.p.copy(_p2p); S.v.copy(_p2v); S.pd = pd; S.tp = P212.TP; }
+  _p2v.copy(S.v);
+  // was die Haare antreibt: Traegheit gegen die (geglaettete) Beschleunigung des Kopfes + Fahrtwind von vorn mit etwas Flattern
+  let ax = S.a.x, az = S.a.z; const al = Math.hypot(ax, az); if (al > K.amax) { ax *= K.amax / al; az *= K.amax / al; }
+  const sp = Math.hypot(_p2v.x, _p2v.z), air = p212Air(rig), wn = air * Math.pow(Math.min(1, sp / K.vw), 1.5), ux = sp > 0.2 ? _p2v.x / sp : 0, uz = sp > 0.2 ? _p2v.z / sp : 0, tt = now + S.ph;
+  const amb = P212.amb * air * (0.55 + 0.45 * Math.sin(tt * 0.83 + 1.9 * Math.sin(tt * 0.31)));   // Boeen: jede Figur in ihrem eigenen Takt
+  const n = dt > 0.022 ? 3 : dt > 0.011 ? 2 : 1, h = dt / n;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) { const kk = K.w0[k] * K.w0[k], fw = K.wind[k] * wn, f1 = fw * (1 + K.gust * Math.sin(tt * (5.1 + 0.9 * k) + 2 * k)), f2 = fw * K.gust * Math.sin(tt * (3.7 + 0.6 * k) + k);
+      const fa = K.amb[k] * amb * (1 + 0.45 * Math.sin(tt * (2.1 + 0.6 * k) + 1.3 * k));
+      const ex = K.acc[k] * ax + f1 * ux - f2 * uz - fa * P212.wx, ez = K.acc[k] * az + f1 * uz + f2 * ux - fa * P212.wz;   // das Haar weicht entgegen (ex, ez) aus
+      p212Spring(S.q[k], S.w[k], k < 2 ? _p2qh : _p2qc, K.w0[k], K.z[k], h, kk * ez, -kk * ex); }
+    p212Spring(S.x, S.xw, _p2qr, K.xw, K.xz, h, 0, 0); p212Spring(S.y, S.yw, _p2qr, K.yw, 1, h, 0, 0);
+  }
+  for (let k = 0; k < 3; k++) {   // Ausschlag gegen die Ruhelage begrenzen
+    const qt = k < 2 ? _p2qh : _p2qc, q = S.q[k]; _p2q.copy(qt).invert().premultiply(q); const ang = 2 * Math.acos(Math.min(1, Math.abs(_p2q.w)));
+    if (ang > K.max) { _p2q.copy(q); q.copy(qt).slerp(_p2q, K.max / ang); S.w[k].multiplyScalar(0.4); } }
+  p212Out(S);
+}
+// Blick der Passanten: lt = Winkel, um den der Kopf sich drehen soll (rad, 0 = geradeaus). Vorher: jeder starrte dauernd, sobald man naeher als 6 m zu Fuss war.
+// Jetzt: Blicke von 1 bis 3,5 s mit Pausen, nicht jeder schaut; naeher als 2,2 m oder bei gezogener Waffe schaut jeder. Auch zum Fahrzeug, das dicht vorbeifaehrt.
+function p212Look(pd, x, z, yaw) {
+  const L = pd.p212L || (pd.p212L = { t: Math.random() * 2, on: false, k: 0.35 + Math.random() * 0.6 });
+  let tx = W.x, tz = W.z, rng = 7, eager = 0;
+  if (!onFoot) { tx = st.x; tz = st.z; const sp = Math.abs(st.vLong || 0); rng = sp > 3 ? 11 : 5; eager = sp > 16 ? 0.35 : 0; }
+  else if (typeof GUN !== 'undefined' && GUN.aimT > 0) eager = 1;
+  const d = Math.hypot(tx - x, tz - z); if (d > rng) { L.on = false; if (L.t < 0.4) L.t = 0.4; return 0; }
+  let lt = Math.atan2(tx - x, tz - z) - yaw; lt = Math.atan2(Math.sin(lt), Math.cos(lt));
+  if (Math.abs(lt) > 1.9) { L.on = false; return 0; }   // hinter dem Ruecken: nicht umdrehen
+  L.t -= P212.ldt || 0.016;
+  if (L.t <= 0) { if (L.on) { L.on = false; L.t = 1.6 + Math.random() * 4.5; } else { L.on = Math.random() < Math.min(1, L.k + eager); L.t = L.on ? 1 + Math.random() * 2.5 : 0.8 + Math.random() * 2; } }
+  if (!(L.on || d < 2.2 || eager >= 1)) return 0;
+  return Math.max(-1.05, Math.min(1.05, lt));
+}
+function p212Time(dt, ps) { P212.T += Math.max(0, Math.min(0.1, dt || 0)); P212.TP += ps || 0; }   // gleich nach den Physik-Schritten: Bildzeit und Physikzeit dieses Bildes
+function p212Tick(dt) {
+  const hi = P212.on && p195Hi(), U = P212.u.p212K.value;
+  U.set(hi && P212.gloss ? 1 : 0, hi && P212.skin ? 1 : 0, hi && P212.dyn ? 1 : 0, 0);
+  P212.ldt = dt; P212.sim = P212.simN; P212.simN = 0;
+  let amb = 0;   // leichter Wind im Freien, gleiche Richtung wie in den Baeumen
+  if (hi && P212.dyn && typeof P206 !== 'undefined' && P206.wind && !(typeof p195Indoor === 'function' && p195Indoor())) { amb = 1 + 1.3 * (typeof P195 !== 'undefined' ? P195.r || 0 : 0); const w = P206.U.uWind.value; P212.wx = w.x; P212.wz = w.y; }
+  P212.amb += (amb - P212.amb) * Math.min(1, (dt || 0.016) * 1.5);
+  if (typeof P210 !== 'undefined' && P210.dm) {   // Eigenschatten der Spielfigur (p210Self): das Tiefenbild bewegt das Haar genauso, sonst wirft es Schatten von der alten Stelle
+    const m = P210.dm; let D = m.userData.p212;
+    if (!D) { D = m.userData.p212 = { I: { value: new THREE.Vector4(-1, 0, 0, 0) }, J: { value: new THREE.Vector4() } }; const prev = m.onBeforeCompile, pk = m.customProgramCacheKey;
+      m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); try { sh.vertexShader = p212Vert(sh.vertexShader, sh, D.I, D.J); } catch (e) { P212.err = String(e); } };
+      m.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + '|p212d'; }; m.needsUpdate = true; }
+    const S = HERO.rig && HERO.rig.p212; if (S) { D.I.value.copy(S.I); D.J.value.copy(S.J); } else D.I.value.set(-1, 0, 0, 0);
+  }
+}
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
   if (!P190.init) p190Init();
@@ -6756,7 +7079,7 @@ function figLoadNpcs() {
 function figRig(person, g, mn, mx, h) {   // wie attachHero, aber fuer beliebige Figur/Quelle
   const scene = THREE.SkeletonUtils.clone(g.scene); scene.position.set(0, 0, 0); scene.rotation.set(0, 0, 0);
   const hs = HERO.H * h / (mx - mn); scene.scale.setScalar(hs); scene.position.y = -mn * hs;
-  scene.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = o.material; if (m && !m.userData.fig) { m.userData.fig = 1; m.metalness = 0; m.roughness = 0.85; } p210Mesh(o, g !== FIG.jonasG); } });
+  scene.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = o.material; if (m && !m.userData.fig) { m.userData.fig = 1; m.metalness = 0; m.roughness = 0.85; } p210Mesh(o, g !== FIG.jonasG); p212Mesh(o, g !== FIG.jonasG, g.scene); } });
   const p210A = p210Ankle(scene);   // p210
   const src = person.src || PEOPLE[0], orig = src.scene; orig.updateMatrixWorld(true);
   const oInv = orig.getWorldQuaternion(new THREE.Quaternion()).invert(), rig = { scene, hs, bones: [], srcRoot: person.model };
@@ -6772,7 +7095,7 @@ function figRig(person, g, mn, mx, h) {   // wie attachHero, aber fuer beliebige
   rig.srcHip0 = ob.getWorldPosition(new THREE.Vector3()).applyMatrix4(new THREE.Matrix4().copy(orig.matrixWorld).invert());
   rig.hip0 = scene.getObjectByName('Hips').position.clone(); rig.hipK = (rig.hip0.y - mn) / rig.srcHip0.y; rig.handR = scene.getObjectByName('HandR'); p174LegSetup(rig, person, orig, mn, mx); p174ArmSetup(rig, g !== FIG.jonasG, person);
   person.model.traverse(o => { if (o.isMesh) o.visible = false; });
-  person.root.add(scene); person.heroRig = rig; p210Reg(rig, p210A);
+  person.root.add(scene); person.heroRig = rig; p210Reg(rig, p210A); p212Reg(rig);
   try { heroRetarget(rig); } catch (e) { console.error(e); }
   return rig;
 }
@@ -9790,7 +10113,7 @@ function p199Loco(rig) {
   const kA = gun ? G.aimK : 0, bl = kA * (gun === 2 ? 0.5 : 0.12) * G.gunA.s;   // beim Zielen steht der Koerper schraeg (Waffenseite zurueck)
   const yawP = -s0 * (K.py * (1 - run) * ks + K.pyR * run) * C1 * mv * (1 - 0.5 * kA) + 0.3 * bl, rollP = s0 * (K.pr * (1 - run) + K.prR * run) * S1 * mv * S.roll + 0.04 * ws;
   const lean = (K.lean * (1 - run) + K.leanR * (0.35 + 0.65 * spr) * run) * mv * (1 - Q.air) + Math.max(-0.07, Math.min(0.1, G.acc * 0.018)) * mv * (1 - Q.air) + S.lean + Q.air * Q.jr * (0.16 - 0.24 * Q.u) + Math.max(-KL.lnd, Math.min(KL.lnu, KL.ln * Q.sl));
-  const yawC = s0 * (K.cy * (1 - run) * ks + K.cyR * (0.55 + 0.45 * spr) * run) * C1 * mv * (1 - 0.6 * kA) + bl + 0.5 * G.aY * kA + 0.28 * Q.lkY * (1 - kA);
+  const yawC = s0 * (K.cy * (1 - run) * ks + K.cyR * (0.55 + 0.45 * spr) * run) * C1 * mv * (1 - 0.6 * kA) + bl + 0.5 * G.aY * kA + 0.28 * Q.lkY * (1 - kA) + (P212.on && P212.look ? P212.K.lc : 0) * (per.lookS || 0) * (1 - kA);
   const look = ((per.lookS || 0) + 0.72 * Q.lkY + Math.max(-0.3, Math.min(0.3, G.om * 0.12)) * mv + 0.1 * Math.sin(tt * 0.31) * idl) * (1 - kA) + G.aY * kA;
   const E = G.E, qH = E.Hips.p6.setFromEuler(_g6e.set(lean * 0.3, yawP, rollP + Q.bank, 'YXZ')), qC = E.Chest.p6.setFromEuler(_g6e.set(lean + 0.012 * br * (idl + 0.3) - 0.3 * G.aP * kA + 0.2 * Q.lkP * (1 - kA), yawC, -0.4 * rollP + Q.bank, 'YXZ'));
   E.Spine.p6.copy(qH).slerp(qC, 0.5); const qK = E.Head.p6.setFromEuler(_g6e.set(-0.1 * lean + 0.5 * S.lean - 0.7 * G.aP * kA + 0.16 * hu + (gun === 2 ? 0.16 * kA : 0) + Q.lkP * (1 - kA), look, (gun === 2 ? -0.16 * kA * G.gunA.s : 0) + 0.35 * Q.bank, 'YXZ')); E.Neck.p6.copy(qC).slerp(qK, 0.5);
@@ -10788,8 +11111,10 @@ function facadeTexture(st, seed) {
   for (let i = 0; i < 2500; i++) { g.fillStyle = 'rgba(' + (r() < 0.5 ? '0,0,0' : '255,255,255') + ',' + (r() * 0.05) + ')'; g.fillRect(r() * S, r() * S, 2, 2); }
   const cw = S / 4, rh = S / 4;
   const lc = document.createElement('canvas'); lc.width = lc.height = 64; const lg = lc.getContext('2d'); lg.fillStyle = '#000'; lg.fillRect(0, 0, 64, 64);   // beleuchtete Fenster (Nacht)
+  const wmc = document.createElement('canvas'); wmc.width = wmc.height = 128; const wmg = wmc.getContext('2d'); wmg.fillStyle = '#000'; wmg.fillRect(0, 0, 128, 128); wmg.fillStyle = '#fff';   // p211 Fenstermaske
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
     const wx = x * cw + cw * st.mx, wy = y * rh + rh * st.my, ww = cw * (1 - 2 * st.mx), wh = rh * (1 - 2 * st.my);
+    wmg.fillRect(wx / 2 + 0.5, wy / 2 + 0.5, ww / 2 - 1, wh / 2 - 1);   // p211
     if (r() < 0.42) { lg.fillStyle = ['#ffcf8a', '#ffe2b0', '#f6d7a0', '#cfe0ff'][Math.floor(r() * 4)]; lg.fillRect(wx / 4, wy / 4, ww / 4, wh / 4); }
     g.fillStyle = st.frame; g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
     const k = 0.7 + r() * 0.45, [a, b] = st.glass;
@@ -10806,6 +11131,7 @@ function facadeTexture(st, seed) {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
   t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const lt = new THREE.CanvasTexture(lc); lt.wrapS = lt.wrapT = THREE.RepeatWrapping; lt.encoding = THREE.sRGBEncoding; t.litTex = lt;
+  const wt = new THREE.CanvasTexture(wmc); wt.wrapS = wt.wrapT = THREE.RepeatWrapping; t.winTex = wt;   // p211
   return t;
 }
 
@@ -13314,6 +13640,7 @@ function buildCity() {
   p187Setup(group, boxes, floors, shops);
   try { p203Setup(group, boxes); } catch (e) { console.error(e); P203.on = false; }   // p203 Nachtclub
   p178Setup(group, boxes, floors, shops);
+  try { p211Setup(group); } catch (e) { console.error(e); }   // p211 Fenster + Strand
   try { p209Setup(group, boxes, busStops, [autoW && autoW.clear, MARKET_MODEL.clearW, tuneW && tuneW.clear, paintW && paintW.clear]); } catch (e) { P209.err = e; console.error(e); }   // p209 Palmen + Schilder
 
   // Verkehr und Fussgaenger
@@ -14749,7 +15076,7 @@ function updatePeds(dt) {
     let face = Math.atan2(dx, dz); if (pd.hu > 0) face = Math.atan2(W.x - x, W.z - z);
     { const d2 = onFoot ? Math.hypot(W.x - x, W.z - z) : 99; let lt = 0;
       if (d2 < 6) { lt = Math.atan2(W.x - x, W.z - z) - (pd.yawNow === undefined ? face : pd.yawNow); lt = Math.atan2(Math.sin(lt), Math.cos(lt)); lt = Math.abs(lt) < 1.9 ? Math.max(-1.0, Math.min(1.0, lt)) : 0; }
-      P_.lookT = lt; }
+      P_.lookT = P212.on && P212.look ? p212Look(pd, x, z, pd.yawNow === undefined ? face : pd.yawNow) : lt; }
     if (pd.stand && pd.grp) { let gx = 0, gz = 0; for (const m of pd.grp) { const q2 = pedPos(m); gx += q2[0]; gz += q2[1]; } gx /= pd.grp.length; gz /= pd.grp.length; face = Math.atan2(gx - x, gz - z); }
     // sanft drehen statt springen
     let dyw = face - (pd.yawNow === undefined ? face : pd.yawNow); dyw = Math.atan2(Math.sin(dyw), Math.cos(dyw));
@@ -17907,7 +18234,7 @@ function attachHero(person, peer) {   // peer: Kopie fuer einen anderen Spieler 
   const hs = HERO.H / (HERO.MAX_Y - HERO.MIN_Y); let scene;
   if (peer) { scene = THREE.SkeletonUtils.clone(HERO.gltf.scene); scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.receiveShadow = true; } }); }
   else { scene = HERO.gltf.scene; scene.scale.setScalar(hs); scene.position.y = -HERO.MIN_Y * hs;
-    scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const m = o.material; m.metalness = 0; m.roughness = 0.85; m.envMapIntensity = 0.6; p210Mesh(o, !!FIG.jonasG && HERO.gltf !== FIG.jonasG); } }); }
+    scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const m = o.material; m.metalness = 0; m.roughness = 0.85; m.envMapIntensity = 0.6; p210Mesh(o, !!FIG.jonasG && HERO.gltf !== FIG.jonasG); p212Mesh(o, !!FIG.jonasG && HERO.gltf !== FIG.jonasG, HERO.gltf.scene); } }); }
   person.model.traverse(o => { if (o.isMesh) o.visible = false; });   // Quelle bleibt fuer die Animation, wird aber nicht gezeichnet
   person.root.add(scene); const p210A = p210Ankle(scene);
   // Ruhelage der Quelle aus der unveraenderten Original-Szene
@@ -17932,7 +18259,7 @@ function attachHero(person, peer) {   // peer: Kopie fuer einen anderen Spieler 
   rig.handR = scene.getObjectByName('HandR');
   p174LegSetup(rig, person, orig, HERO.MIN_Y, HERO.MAX_Y); p174ArmSetup(rig, !!FIG.jonasG && HERO.gltf !== FIG.jonasG, person);
   if (peer) person.heroRig = rig; else HERO.rig = rig;
-  p210Reg(rig, p210A);
+  p210Reg(rig, p210A); p212Reg(rig);
   return rig;
 }
 const _mInv = new THREE.Matrix4(), _mQ = new THREE.Quaternion();
@@ -17962,6 +18289,7 @@ function heroRetarget(R) {
   if (!R && SELF_SIT && rig.bike && curCar === 'quad' && !onFoot) { rig.scene.updateMatrixWorld(true); quadPose(rig); }
   if (!R) { p170Pose(rig); if (SELF_SIT && !rig.bike && !onFoot) { rig.scene.updateMatrixWorld(true); try { p192CarPre(rig); p173DriverPose(rig); } catch (e) { console.error(e); } } if (SELF_SIT && !onFoot) p192Ride(rig); }
   rig.scene.updateMatrixWorld(true);
+  if (rig.p212) { try { p212Hair(rig); } catch (e) { P212.err = String(e && e.stack || e); rig.p212 = null; } }   // p212
 }
 function heroHandPos(out) { if (!HERO.rig || !HERO.rig.handR) return false; HERO.rig.handR.getWorldPosition(out); return true; }
 
@@ -20195,7 +20523,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -20309,7 +20637,7 @@ function frameBody(now) {
     }
     acc -= DT; steps++;
   }
-  P199.ps = steps * DT;
+  P199.ps = steps * DT; p212Time(dtReal, steps * DT);
   if (acc > DT * 6) acc = 0;
 
   // Auto darstellen
@@ -20356,11 +20684,13 @@ function frameBody(now) {
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
   try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
   try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
+  try { p212Tick(dtReal); } catch (e) { P212.err = String(e && e.stack || e); }   // p212 Haare, Glanz, Blicke
   try { p210Tick(); } catch (e) { P210.err = String(e && e.stack || e); if (!P210.logged) { P210.logged = 1; console.error(e); } }   // p210 Figuren: Kontaktschatten + Eigenschatten
   try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
   try { p205Tick(dtReal); } catch (e) { console.error(e); }   // p205 Spiegelbild + Details
   try { p207Tick(); } catch (e) { console.error(e); }   // p207 echte Spiegelung im Autolack
   try { p209Tick(); } catch (e) { console.error(e); }   // p209 Pfuetzen nur bei Naesse
+  try { p211Tick(); } catch (e) { console.error(e); }   // p211 Sand
   p204Render();   // p204 Nebel (ruft p200Render -> p195Render -> p190Render)
   if (tab) { scene.fog.near = fn; scene.fog.far = ff; }
   requestAnimationFrame(frame);
