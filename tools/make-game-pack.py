@@ -32,8 +32,11 @@ shutil.copyfile(src_html, os.path.join(game, 'apex-horizon.html'))
 for n in sorted(os.listdir(dist)):
     if n.endswith('.txt'):
         shutil.copyfile(os.path.join(dist, n), os.path.join(game, n))
-for f in extra:
-    shutil.copyfile(f, os.path.join(game, os.path.basename(f)))
+for f in extra:   # erster Zusatz = Server (heisst im Spielordner immer apex-server.js)
+    n = os.path.basename(f)
+    if f == extra[0] and n != 'zwei-spieler.js':
+        n = 'apex-server.js'
+    shutil.copyfile(f, os.path.join(game, n))
 assert os.path.exists(os.path.join(game, 'apex-server.js')), 'apex-server.js fehlt'
 
 files = {}
