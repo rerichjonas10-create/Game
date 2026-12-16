@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.105 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.106 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -20824,6 +20824,161 @@ function p216Warm() {   // neue Modelle: alle Programme auf einmal anstossen (pa
     return _aq(fps, now); }; }
 window.__p216Loaded = () => { P216.n++; if (!P216.pend) { P216.pend = 1; setTimeout(() => requestAnimationFrame(p216Warm), 60); } };
 try { window.__apexDebug = window.__apexDebug || {}; window.__apexDebug.P216 = P216; } catch (e) {}
+
+// ---------------------------------------------------------------------------
+// p218 (v1.0.106): Eigene Musik von Jonas (Lieder von Kolja u. a.)
+//  - Autoradio: in jedem Fahrzeug laeuft die Playlist (musik-1..4.mp3), Lied fuer Lied, Stelle bleibt beim Aussteigen gemerkt.
+//    Anzeige oben in der Mitte (Lied, Weiter, Aus). Taste P = naechstes Lied -> ... -> Radio aus -> erstes Lied.
+//  - Club NACHTFALTER: die Lieder stehen beim DJ als eigene Musikwuensche (P203.STYLES mit f), Standard beim Start = Lied 1.
+//    Laeuft ueber den Club-Bus von p203Audio (draussen tiefpass-gedaempft, ab 75 m still), danach automatisch das naechste Lied.
+//  - Dateien liegen neben index.html. Artifact-CSP erlaubt fuer Medien nur blob:/data: -> fetch() + Blob-URL.
+//  Speicher: localStorage apex.p218 = { on, i }.  Debug: __apexDebug.P218
+// ---------------------------------------------------------------------------
+const P218 = {
+  SONGS: [
+    { n: 'Kolja Musik', f: 'musik-1.mp3', bpm: 96 },
+    { n: 'ABC Kolja Musik', f: 'musik-2.mp3', bpm: 81 },
+    { n: 'Musik', f: 'musik-3.mp3', bpm: 99 },
+    { n: 'Stanni', f: 'musik-4.mp3', bpm: 89 },
+  ],
+  blob: {}, radio: { on: true, i: 0, el: null, g: null, cur: -1, want: 0, offT: 0, pos: {} },
+  club: { el: null, cur: -1, lastCall: 0, offT: 0, base: -1 }, ui: null, err: null, VOL: 0.5,
+};
+try { const sv = JSON.parse(localStorage.getItem('apex.p218') || 'null'); if (sv) { P218.radio.on = sv.on !== false; P218.radio.i = (sv.i | 0) % P218.SONGS.length; } } catch (e) {}
+function p218Save() { try { localStorage.setItem('apex.p218', JSON.stringify({ on: P218.radio.on, i: P218.radio.i })); } catch (e) {} }
+
+// Lied laden (einmal je Datei), liefert Promise<blob-URL>. XHR statt fetch: der Ladebildschirm zaehlt fetch(*.txt) mit.
+// Im Artifact liegt musik-N.mp3, in der PC-App musik-N.txt (der App-Server liefert nur .txt/.bin aus).
+function p218Get(u) { return new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('GET', u); x.responseType = 'blob';
+  x.onload = () => (x.status === 200 || (x.status === 0 && x.response && x.response.size)) && x.response && x.response.size > 1000 ? ok(x.response) : no(new Error(u + ' ' + x.status));
+  x.onerror = () => no(new Error(u + ' Netz')); x.send(); }); }
+function p218Url(i) {
+  const S = P218.SONGS[i];
+  if (!P218.blob[i]) P218.blob[i] = p218Get(S.f).catch(() => p218Get(S.f.replace(/\.mp3$/, '.txt')))
+    .then(b => URL.createObjectURL(new Blob([b], { type: 'audio/mpeg' })))
+    .catch(e => { P218.err = String(e); setTimeout(() => { delete P218.blob[i]; }, 30000); throw e; });
+  return P218.blob[i];
+}
+// Audio-Element, das ueber WebAudio in 'dest' laeuft
+function p218El(dest) {
+  const el = new Audio(); el.preload = 'auto'; el.crossOrigin = 'anonymous';
+  const src = audio.ctx.createMediaElementSource(el); src.connect(dest);
+  return el;
+}
+function p218Load(o, i, at) {   // o = P218.radio oder P218.club
+  if (o.cur === i) return;
+  o.cur = i; o.ready = false;
+  p218Url(i).then(u => { if (o.cur !== i) return; o.el.src = u; o.el.currentTime = 0;
+    const go = () => { try { if (at) o.el.currentTime = Math.min(at, (o.el.duration || 1e9) - 1); } catch (e) {} o.ready = true; };
+    if (o.el.readyState >= 1) go(); else o.el.addEventListener('loadedmetadata', go, { once: true }); }).catch(() => { if (o.cur === i) o.cur = -1; });
+}
+function p218Play(o, on) {
+  if (!o.el || !o.ready) return;
+  if (on && o.el.paused) { const p = o.el.play(); if (p && p.catch) p.catch(() => {}); }
+  else if (!on && !o.el.paused) o.el.pause();
+}
+
+// ---------- Autoradio ----------
+function p218RadioSet(i, on, quiet) {
+  const R = P218.radio;
+  if (R.el && R.cur >= 0 && R.el.src) R.pos[R.cur] = R.el.currentTime || 0;
+  if (i !== R.i) R.pos[i] = 0;
+  R.i = i; R.on = on; p218Save(); p218UiSet();
+  if (!quiet) toast(on ? '📻 ' + P218.SONGS[i].n : '📻 Radio aus');
+}
+function p218RadioNext() {
+  const R = P218.radio, n = P218.SONGS.length;
+  if (!R.on) p218RadioSet(0, true); else if (R.i + 1 >= n) p218RadioSet(R.i, false); else p218RadioSet(R.i + 1, true);
+}
+function p218RadioTick(dt) {
+  const R = P218.radio, inVeh = !onFoot && isRunning() && !document.hidden;
+  const want = R.on && inVeh && soundOn ? P218.VOL : 0;
+  if (want > 0 && !R.el) { R.g = audio.ctx.createGain(); R.g.gain.value = 0; R.g.connect(audio.master);
+    R.el = p218El(R.g); R.el.addEventListener('ended', () => { R.pos[R.i] = 0; p218RadioSet((R.i + 1) % P218.SONGS.length, true, onFoot); }); }
+  if (!R.el) return;
+  if (want > 0) { if (R.cur !== R.i) p218Load(R, R.i, R.pos[R.i] || 0); R.offT = 0; p218Play(R, audio.ctx.state === 'running'); }
+  else { R.offT += dt; if (R.offT > 0.8) { if (!R.el.paused) R.pos[R.cur] = R.el.currentTime || 0; p218Play(R, false); } }
+  if (R.want !== want) { R.g.gain.setTargetAtTime(want, audio.ctx.currentTime, want > 0 ? 0.35 : 0.15); R.want = want; }
+}
+
+// ---------- Anzeige im Fahrzeug ----------
+function p218Ui() {
+  if (P218.ui) return P218.ui;
+  const css = document.createElement('style');
+  css.textContent = `#p218R { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 50%; transform: translateX(-50%); z-index: 6;
+  display: none; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 22px; border: 2px solid var(--line, rgba(255,255,255,.25));
+  background: var(--glass, rgba(10,14,20,.55)); color: var(--fg, #fff); font: 600 13px/1.2 var(--font-body, system-ui, sans-serif); max-width: 70vw;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); user-select: none; -webkit-user-select: none; }
+#p218R.show { display: flex; } #p218R .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#p218R .t small { opacity: .65; font-weight: 500; margin-right: 6px; } #p218R.off .t { opacity: .6; }
+#p218R button { all: unset; cursor: pointer; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 14px;
+  background: rgba(255,255,255,.12); -webkit-tap-highlight-color: transparent; } #p218R button:active { background: rgba(255,255,255,.3); }
+#p218R .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; margin-right: 2px; } #p218R .eq i { width: 3px; background: currentColor; height: 4px; border-radius: 1px; }
+#p218R.play .eq i { animation: p218eq .9s ease-in-out infinite; } #p218R.play .eq i:nth-child(2) { animation-delay: -.3s; } #p218R.play .eq i:nth-child(3) { animation-delay: -.6s; }
+@keyframes p218eq { 0%,100% { height: 3px; } 50% { height: 12px; } }
+@media (prefers-reduced-motion: reduce) { #p218R.play .eq i { animation: none; height: 8px; } }`;
+  document.head.appendChild(css);
+  const d = document.createElement('div'); d.id = 'p218R';
+  d.innerHTML = '<span class="eq"><i></i><i></i><i></i></span><span class="t"><small>RADIO</small><b></b></span><button type="button" class="nx" aria-label="Nächstes Lied">⏭</button><button type="button" class="pw" aria-label="Radio an oder aus">⏻</button>';
+  document.body.appendChild(d);
+  const stop = (e) => { e.stopPropagation(); };
+  for (const ev of ['pointerdown', 'touchstart', 'mousedown']) d.addEventListener(ev, stop, { passive: true });
+  d.querySelector('.nx').addEventListener('click', (e) => { e.stopPropagation(); const R = P218.radio; p218RadioSet(R.on ? (R.i + 1) % P218.SONGS.length : R.i, true); });
+  d.querySelector('.pw').addEventListener('click', (e) => { e.stopPropagation(); const R = P218.radio; p218RadioSet(R.i, !R.on); });
+  P218.ui = { d, b: d.querySelector('b') };
+  p218UiSet(); return P218.ui;
+}
+function p218UiSet() { const U = P218.ui; if (!U) return; const R = P218.radio;
+  U.b.textContent = R.on ? P218.SONGS[R.i].n : 'aus'; U.d.classList.toggle('off', !R.on); }
+function p218UiTick() {
+  const U = p218Ui(), show = !onFoot && isRunning() && !(typeof mapOpen !== 'undefined' && mapOpen);
+  if (U.d.classList.contains('show') !== show) { U.d.classList.toggle('show', show);
+    if (show) { const t = document.querySelector('#hud .telemetry'), r = t && t.getBoundingClientRect(); U.d.style.top = r && r.bottom > 0 && r.bottom < innerHeight * 0.4 ? Math.round(r.bottom + 8) + 'px' : ''; } }
+  const R = P218.radio, pl = !!(R.on && R.el && !R.el.paused && soundOn);
+  if (U.d.classList.contains('play') !== pl) U.d.classList.toggle('play', pl);
+}
+window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if ((e.key || '').toLowerCase() === 'p' && !e.repeat && !onFoot && isRunning()) { try { p218RadioNext(); } catch (er) { P218.err = String(er); } }
+});
+
+// ---------- Club NACHTFALTER ----------
+P218.club.base = P203.STYLES.length;
+P218.SONGS.forEach((S) => P203.STYLES.push({ n: S.n + ' (eigene Musik)', bpm: S.bpm, f: S.f }));
+P203.style = P218.club.base;   // Club startet mit Jonas' Musik
+{ const _a = p203Audio; p203Audio = function (dt, d, inside) {
+    const S = P203.STYLES[P203.style];
+    if (!S || !S.f) { p218ClubStop(); return _a(dt, d, inside); }
+    if (typeof audio === 'undefined' || !audio || !audio.ctx) return;
+    if (!P203.au) _a(0, 1e9, false);   // legt Bus + Tiefpass an (stumm)
+    const A = P203.au; if (!A || A.off) return;
+    const c = audio.ctx, C = P218.club;
+    const want = !soundOn || d > 75 ? 0 : inside ? 0.62 : 0.5 * Math.max(0, 1 - d / 75);
+    A.bus.gain.setTargetAtTime(want, c.currentTime, 0.25); A.lp.frequency.setTargetAtTime(inside ? 16000 : 380, c.currentTime, 0.2); A.next = 0;
+    C.lastCall = performance.now();
+    if (want > 0.001 && !C.el) { C.el = p218El(A.bus); C.el.addEventListener('ended', () => { const k = P203.style - C.base, n = P218.SONGS.length; P203.style = C.base + ((k >= 0 ? k : 0) + 1) % n; C.cur = -1; }); }
+    if (!C.el) return;
+    const k = P203.style - C.base;
+    if (want > 0.001) { if (C.cur !== k) p218Load(C, k, 0); C.offT = 0; p218Play(C, c.state === 'running'); }
+    else { C.offT += dt || 0.016; if (C.offT > 1) p218Play(C, false); }
+  }; }
+function p218ClubStop() { const C = P218.club; if (C.el && !C.el.paused) C.el.pause(); }
+
+// ---------- Takt (eigene Schleife, unabhaengig von Karte/Club) ----------
+let p218Last = 0;
+function p218Frame(now) {
+  requestAnimationFrame(p218Frame);
+  const dt = Math.min(0.2, p218Last ? (now - p218Last) / 1000 : 0.016); p218Last = now;
+  try {
+    p218UiTick();
+    if (typeof audio === 'undefined' || !audio || !audio.ctx) return;
+    p218RadioTick(dt);
+    // Club-Musik aus, wenn p203 nicht mehr laeuft (andere Karte, Seite versteckt)
+    if (P218.club.el && !P218.club.el.paused && (performance.now() - P218.club.lastCall > 600 || document.hidden)) p218ClubStop();
+  } catch (e) { P218.err = String(e); }
+}
+requestAnimationFrame(p218Frame);
+try { window.__apexDebug = window.__apexDebug || {}; window.__apexDebug.P218 = P218; } catch (e) {}
 
 updateCamera(0);
 drawGauge();
