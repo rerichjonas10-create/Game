@@ -357,7 +357,10 @@ ipcMain.on('fr-del', (e, code) => { fr.list = fr.list.filter((f) => f.code !== c
 ipcMain.handle('fr-invite', (e, code) => sendInvite(code));
 ipcMain.on('inv-del', (e, code) => { invites = invites.filter((i) => i.code !== code); sendFriends(); });
 let ldImg = null;
-ipcMain.on('ld-img', (e) => { try { if (ldImg === null) ldImg = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, 'lib', 'ladebild.jpg')).toString('base64'); } catch (x) { ldImg = ''; } e.returnValue = ldImg; });
+ipcMain.on('ld-img', (e) => {   // Ladebildschirm: Jonas' Stadtbild (4x hochskaliert) + Logo
+  try { if (ldImg === null) ldImg = { img: 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, 'lib', 'ladebild-hd.jpg')).toString('base64'),
+    logo: 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'icon.png')).toString('base64') }; } catch (x) { ldImg = ''; }
+  e.returnValue = ldImg; });
 ipcMain.on('join-ws', (e) => { e.returnValue = joinWs || null; });
 ipcMain.on('copy', (e, t) => { try { clipboard.writeText(String(t)); } catch (x) {} });
 ipcMain.on('retry', async () => { if (status.phase === 'busy' || status.phase === 'error') { setStatus({ phase: 'update', text: 'Starte …' }); if (await startServer()) setStatus({ phase: 'ready', text: '', lan: lanAddrs() }); } });
