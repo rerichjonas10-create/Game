@@ -1,7 +1,7 @@
 {
   "name": "apex-horizon",
   "productName": "APEX HORIZON",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "description": "APEX HORIZON als eigenes PC-Spiel",
   "author": "APEX HORIZON",
   "main": "main.js",
