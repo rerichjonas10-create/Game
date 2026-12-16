@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.113 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.114 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -3836,6 +3836,166 @@ function p214Stand(s) {   // Stehplatz neben der Tuer (Wagen-Koordinaten wie p17
     return [s * (Math.max(0.7, D.xh) + P214.K.stand), z];
   } catch (e) { return null; }
 }
+// ===== p226: Treffer, Stuerzen und Aufstehen wie echt (Animations-Thread, 16.12.2026) =====
+// Vorher: jede Person, die einen Schlag abbekam, kippte als steifes Brett nach hinten, lag kerzengerade da und klappte beim Aufstehen
+// wieder als Brett hoch. Jetzt (nur Figuren mit Hero-Rig, also alle Passanten/Polizisten seit p171):
+//   - Schlag: oft nur Taumeln (Kopf fliegt zurueck, Oberkoerper knickt, Arme gehen hoch, ein paar Schritte rueckwaerts, fangen),
+//     sonst Sturz. Ausgang wie bisher (zurueckschlagen oder wegrennen).
+//   - Sturz (Schlag, Auto, Schuss): Knie knicken ein, Arme reissen nach vorn/oben, Kopf zieht ans Kinn.
+//   - Liegen: entspannt auf dem Ruecken, Arme leicht abgespreizt, ein Knie angewinkelt, Kopf zur Seite, Atmen.
+//   - Aufstehen (2,3 s statt 1,2 s): aufsetzen mit den Haenden hinter sich, Beine anziehen, ueber die Knie nach vorn in die Hocke,
+//     mit einer Hand am Knie hochdruecken, aufrichten.
+// Umsetzung: beim Liegen/Aufstehen steht die Wurzel aufrecht; Becken frei im Raum (Hoehe, Neigung), Beine und Arme per p173ArmIK an
+// Ziele in Personen-Koordinaten (Zeit-Schluessel mit p214Curve). Debug: __apexDebug.P226 (on = false -> alt).
+const P226 = { on: true, err: null, stag: 0.6, K: { rise: 2.3 } };
+const _y6a = new THREE.Vector3(), _y6b = new THREE.Vector3(), _y6c = new THREE.Vector3(), _y6d = new THREE.Vector3(), _y6q = new THREE.Quaternion(), _y6q2 = new THREE.Quaternion(),
+  _y6X = new THREE.Vector3(1, 0, 0), _y6Y = new THREE.Vector3(0, 1, 0), _y6Z = new THREE.Vector3(0, 0, 1);
+const p226Sm = (a, b, x) => { x = (x - a) / (b - a); return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); };
+// Aufstehen: Schluessel ueber t = 0..1. Masse in Huefthoehen (H), Personen-Koordinaten: +z = Blickrichtung beim Stehen, Kopf liegt bei -z.
+// hip: [t, x, y, z]   pit: Neigung des Beckens (−pi/2 = liegt auf dem Ruecken)   fL/fR, hL/hR: Fuesse/Haende
+const P226_RISE = {
+  hip: [[0, 0, 0.14, -1.0], [0.22, 0, 0.14, -0.98], [0.42, 0, 0.16, -0.86], [0.62, 0, 0.42, -0.3], [0.8, 0, 0.7, -0.12], [1, 0, 1, 0]],
+  pit: [[0, -1.5708], [0.22, -0.38], [0.42, -0.15], [0.62, 0.62], [0.8, 0.3], [1, 0]],
+  fL: [[0, 0.14, 0.06, -0.06], [0.22, 0.14, 0.06, -0.12], [0.42, 0.15, 0.06, -0.45], [0.62, 0.15, 0.05, -0.3], [1, 0.12, 0.05, -0.02]],
+  fR: [[0, -0.16, 0.06, -0.02], [0.22, -0.16, 0.06, -0.3], [0.42, -0.15, 0.06, -0.48], [0.62, -0.15, 0.05, -0.32], [1, -0.12, 0.05, 0.02]],
+  hL: [[0, 0.5, 0.06, -1.15], [0.22, 0.3, 0.06, -1.25], [0.42, 0.28, 0.06, -1.15], [0.62, 0.22, 0.45, -0.18], [0.8, 0.2, 0.62, -0.05], [1, 0.22, 0.68, 0]],
+  hR: [[0, -0.5, 0.06, -1.15], [0.22, -0.3, 0.06, -1.25], [0.42, -0.3, 0.07, -1.1], [0.62, -0.3, 0.06, -0.62], [0.8, -0.22, 0.6, -0.08], [1, -0.22, 0.68, 0]],
+  chest: [[0, 0], [0.22, 0.25], [0.42, 0.3], [0.62, 0.5], [0.8, 0.25], [1, 0]],
+  head: [[0, 0], [0.22, 0.15], [0.62, -0.2], [1, 0]]
+};
+function p226Bones(rig) {
+  if (rig.p226B) return rig.p226B; const B = p170Bones(rig); if (!B.Hips || !B.UpperLegL || !B.FootL || !B.UpperArmL || !B.HandL || !B.Spine || !B.Chest) return (rig.p226B = null);
+  rig.scene.updateMatrixWorld(true); const s = new THREE.Vector3(); rig.scene.getWorldScale(s);
+  const leg = (sd) => B['UpperLeg' + sd].getWorldPosition(new THREE.Vector3()).distanceTo(B['LowerLeg' + sd].getWorldPosition(new THREE.Vector3())) + B['LowerLeg' + sd].getWorldPosition(new THREE.Vector3()).distanceTo(B['Foot' + sd].getWorldPosition(new THREE.Vector3()));
+  B.H = 0.5 * (leg('L') + leg('R')) + 0.07;   // Huefthoehe im Stehen (Welt-Meter)
+  return (rig.p226B = B);
+}
+// Seite der Person: +1 = links (wie p192Side): Knochen "L" liegt links, wenn B.sL > 0
+const p226Side = (B, sd) => (sd === 'L' ? 1 : -1) * (B.sL > 0 ? 1 : -1);
+
+// --- Wurzel beim Liegen/Aufstehen aufrecht (Becken wird in p226Pose gesetzt) -------
+function p226Root(pd) {
+  const P_ = pd.person; if (!P_.heroRig) return;
+  P_.p226pd = pd; if (pd.state !== 'lie' && pd.state !== 'rise') return;
+  if (!pd.p226) pd.p226 = { side: Math.random() < 0.5 ? 1 : -1, br: Math.random() * 6, hd: (Math.random() - 0.5) * 1.2 };
+  P_.root.quaternion.setFromAxisAngle(_y6Y, pd.yaw); P_.root.position.set(pd.px, groundAt(pd.px, pd.pz), pd.pz);
+}
+function p226W(pd, rig, x, y, z, out) {   // Personen-Koordinaten (Huefthoehen) -> Welt
+  const B = rig.p226B, H = B.H, r = pd.person.root, c = Math.cos(pd.yaw), s = Math.sin(pd.yaw);
+  const lx = x * H, lz = z * H; return out.set(r.position.x + lx * c + lz * s, r.position.y + y * H, r.position.z - lx * s + lz * c);
+}
+function p226Leg(B, sd, T, pole) { p173ArmIK(B['UpperLeg' + sd], B['LowerLeg' + sd], B['Foot' + sd], T, pole); B['LowerLeg' + sd].updateMatrixWorld(true); }
+function p226Arm(B, sd, T, pole) { p173ArmIK(B['UpperArm' + sd], B['LowerArm' + sd], B['Hand' + sd], T, pole); }
+function p226Foot(B, sd, pitch) {   // Fuss in Modellraum-Lage (Einheitsdrehung = flach, Wurzel-Gieren steckt im Elternteil), dann um die Querachse kippen
+  B.Hips.parent.getWorldQuaternion(_y6q); _y6q.multiply(_y6q2.setFromAxisAngle(_y6X, pitch)); setBoneWorldQuat(B['Foot' + sd], _y6q.clone());
+}
+
+// --- Haltung nach heroRetarget (aus tickPerson) ----------------------------------
+function p226Pose(pd, rig) {
+  const P_ = pd.person;
+  if (!P226.on || !pd.state || pd.state === 'walk' || pd.state === 'back' || pd.state === 'fight' || pd.state === 'cop' || pd.state === 'cower') { P_.p226pd = null; return; }
+  const B = p226Bones(rig); if (!B) return;
+  try {
+    if (pd.state === 'fly') p226Fly(pd, rig, B);
+    else if (pd.state === 'stag') p226StagPose(pd, rig, B);
+    else if (pd.state === 'lie' || pd.state === 'rise') p226Ground(pd, rig, B);
+    rig.scene.updateMatrixWorld(true);
+  } catch (e) { P226.err = String(e && e.stack || e); P226.on = false; }
+}
+// Sturz: Knie knicken, Arme nach vorn/oben, Kinn zur Brust (die Wurzel kippt weiter wie bisher)
+function p226Fly(pd, rig, B) {
+  const f = Math.max(0, Math.min(1, -pd.roll / 1.5708)), k = Math.sin(Math.PI * Math.min(1, f * 0.9 + 0.1));
+  const r = pd.person.root; r.updateMatrixWorld(true); const q = r.getWorldQuaternion(_y6q2), o = r.getWorldPosition(_y6d), H = B.H;
+  const W = (x, y, z, out) => out.set(x * H, y * H, z * H).applyQuaternion(q).add(o);
+  const R = _y6c.set(1, 0, 0).applyQuaternion(q);
+  rotateBoneWorld(B.Spine, R, 0.35 * k); rotateBoneWorld(B.Chest, R, 0.25 * k); if (B.Head) rotateBoneWorld(B.Head, R, 0.35 * k);
+  rig.scene.updateMatrixWorld(true);
+  for (const sd of ['L', 'R']) { const sg = p226Side(B, sd);
+    p226Arm(B, sd, W(sg * (0.42 + 0.15 * f), 1.25 + 0.45 * k, 0.25 + 0.2 * k, _y6a), _y6b.set(sg, -0.6, -0.4).applyQuaternion(q));
+    const kn = 0.25 + 0.25 * k * (sg > 0 ? 1 : 0.6);   // Fuss kommt hoch -> Knie beugt
+    p226Leg(B, sd, W(sg * 0.13, kn, 0.12 - 0.05 * k, _y6a), _y6b.set(0, 0.2, 1).applyQuaternion(q)); }
+}
+// Liegen und Aufstehen
+function p226Ground(pd, rig, B) {
+  const S = pd.p226 || (pd.p226 = { side: 1, br: 0, hd: 0 }), rise = pd.state === 'rise';
+  const t = rise ? Math.max(0, Math.min(1, 1 - Math.max(0, pd.timer) / (pd.riseT || 1.2))) : 0;
+  const K = P226_RISE, sd0 = S.side, H = B.H, yaw = pd.yaw;
+  const mir = (v) => v;   // Schluessel sind fuer Personen-links = +x
+  // Becken: Lage + Neigung um die Querachse der Person
+  const hp = p214Curve(K.hip, t, 3, _y6a), pit = p214Curve(K.pit, t, 1);
+  const hipW = p226W(pd, rig, hp.x, hp.y, hp.z, _y6c.set(0, 0, 0)).clone();
+  rig.scene.updateMatrixWorld(true);
+  // Becken-Drehung (Welt): Gieren, dann Neigung; Modellraum-Einheitsdrehung = aufrecht
+  const par = B.Hips.parent; par.getWorldQuaternion(_y6q);   // = Gieren der Wurzel (aufrecht)
+  _y6q.multiply(_y6q2.setFromAxisAngle(_y6X, pit)); setBoneWorldQuat(B.Hips, _y6q.clone());
+  B.Hips.position.copy(par.worldToLocal(hipW.clone())); B.Hips.updateMatrixWorld(true);
+  // Oberkoerper gerade zum Becken, dann etwas einrollen; Kopf
+  for (const n of ['Spine', 'Chest', 'Neck', 'Head']) if (B[n]) B[n].quaternion.identity();
+  rig.scene.updateMatrixWorld(true);
+  const R = _y6d.set(Math.cos(yaw), 0, -Math.sin(yaw));   // links der Person (Welt) = Drehachse fuers Vorbeugen (+ = nach vorn)
+  const ch = p214Curve(K.chest, t, 1), br = rise ? 0 : 0.02 * Math.sin(simTime * 1.6 + S.br);
+  rotateBoneWorld(B.Spine, R, ch * 0.55 + br); rotateBoneWorld(B.Chest, R, ch * 0.45);
+  if (B.Head) { const up = _y6b.set(0, 1, 0).applyQuaternion(B.Chest.getWorldQuaternion(_y6q2)); rotateBoneWorld(B.Head, R, p214Curve(K.head, t, 1) + (rise ? 0 : 0.15)); rotateBoneWorld(B.Head, up, S.hd * (1 - p226Sm(0, 0.3, t))); }
+  rig.scene.updateMatrixWorld(true);
+  // Beine: liegend ein Knie angewinkelt (Seite zufaellig); Knie zeigt nach oben bzw. vorn
+  for (const sd of ['L', 'R']) {
+    const sg = p226Side(B, sd), key = sg > 0 ? K.fL : K.fR, f = p214Curve(key, t, 3, _y6a);
+    let x = f.x, y = f.y, z = f.z; if (sg * sd0 < 0 && !rise) { z = -0.55; }   // angewinkeltes Knie beim Liegen
+    else if (!rise) z = sg > 0 ? -0.06 : -0.02;
+    const T = p226W(pd, rig, x, y, z, _y6b.set(0, 0, 0)).clone();
+    const pole = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(p226Sm(0.45, 0.8, t)).add(_y6c.set(0, 1 - p226Sm(0.45, 0.8, t), 0)).add(_y6c.set(Math.cos(yaw) * sg * 0.15, 0, -Math.sin(yaw) * sg * 0.15));
+    p226Leg(B, sd, T, pole);
+    // Fuss: liegend Spitze nach oben/aussen, auf dem Boden flach
+    p226Foot(B, sd, rise ? -0.6 * (1 - p226Sm(0.2, 0.45, t)) : -0.7);
+  }
+  // Arme: liegend locker abgespreizt, beim Aufstehen stuetzen
+  for (const sd of ['L', 'R']) {
+    const sg = p226Side(B, sd), key = sg > 0 ? K.hL : K.hR, h = p214Curve(key, t, 3, _y6a);
+    const T = p226W(pd, rig, h.x, h.y, h.z, _y6b.set(0, 0, 0)).clone();
+    const pole = new THREE.Vector3(Math.cos(yaw) * sg * 0.6, -0.6, -Math.sin(yaw) * sg * 0.6).add(_y6c.set(-Math.sin(yaw) * 0.4, 0, -Math.cos(yaw) * 0.4));
+    p226Arm(B, sd, T, pole);
+  }
+}
+
+// --- Taumeln nach einem Schlag ---------------------------------------------------
+function p226Stagger(pd, dx, dz, x, z) {
+  if (!pd.person || !pd.person.heroRig || pd.clerk || pd.state === 'stag') return false;   // zweiter Treffer beim Taumeln -> Sturz
+  if (Math.random() > P226.stag) return false;   // sonst Sturz wie bisher
+  pd.state = 'stag'; pd.hitKind = 'punch'; pd.px = x; pd.pz = z; pd.py = groundAt(x, z);
+  pd.vx = dx * 2.1; pd.vz = dz * 2.1; pd.yaw = Math.atan2(-dx, -dz); pd.roll = 0; pd.timer = 0.9; pd.p226s = { t: 0, tw: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.2) };
+  if (Math.random() < 0.15) dropCash(x + (Math.random() - 0.5) * 0.8, z + (Math.random() - 0.5) * 0.8);
+  if (pd.cop) addCrime('copshot');
+  return true;
+}
+function p226StagTick(pd, dt) {
+  const P_ = pd.person, S = pd.p226s || (pd.p226s = { t: 0, tw: 0.3 }); S.t += dt; pd.timer -= dt;
+  const d = Math.exp(-3.2 * dt); pd.vx *= d; pd.vz *= d;
+  const nx = pd.px + pd.vx * dt, nz = pd.pz + pd.vz * dt; let ok = true;
+  for (const b of city.boxes) if (b.b && boxHas(b, nx, nz)) { ok = false; break; }
+  if (ok) { pd.px = nx; pd.pz = nz; } else { pd.vx = pd.vz = 0; }
+  pd.py = groundAt(pd.px, pd.pz); playAnim(P_, 'Idle', 0.15, 1); P_.p226pd = pd;
+  P_.root.quaternion.setFromAxisAngle(_y6Y, pd.yaw); P_.root.position.set(pd.px, pd.py, pd.pz);
+  if (pd.timer <= 0) {   // wie nach dem Aufstehen: zurueckschlagen oder wegrennen
+    pd.state = pd.cop ? 'cop' : 'back'; pd.p226s = null; P_.p226pd = null;
+    if (!pd.cop) { if (pd.tough === undefined) pd.tough = Math.random() < 0.35;
+      if (pd.tough && onFoot) { pd.state = 'fight'; pd.timer = 12; pd.atk = 0.6; }
+      else { const [, , tdx, tdz] = pedPos(pd); pd.dir = Math.sign(tdx * (pd.px - W.x) + tdz * (pd.pz - W.z)) || 1; pd.panic = 7; } }
+    pd.hitKind = null;
+  }
+}
+function p226StagPose(pd, rig, B) {
+  const S = pd.p226s; if (!S) return; const t = S.t, k = p226Sm(0, 0.07, t) * (1 - p226Sm(0.12, 0.85, t));
+  const yaw = pd.yaw, R = _y6d.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  rotateBoneWorld(B.Spine, R, -0.22 * k); rotateBoneWorld(B.Chest, R, -0.25 * k); rotateBoneWorld(B.Chest, _y6Y, S.tw * k);
+  if (B.Neck) rotateBoneWorld(B.Neck, R, -0.25 * k); if (B.Head) { rotateBoneWorld(B.Head, R, -0.4 * k); rotateBoneWorld(B.Head, _y6Y, S.tw * 1.2 * k); }
+  rig.scene.updateMatrixWorld(true);
+  // Arme gehen zum Abfangen hoch und nach aussen
+  const r = pd.person.root, H = B.H;
+  for (const sd of ['L', 'R']) { const sg = p226Side(B, sd), cur = B['Hand' + sd].getWorldPosition(_y6a);
+    const T = p226W(pd, rig, sg * 0.62, 1.5, 0.12, _y6b.set(0, 0, 0)); T.lerpVectors(cur, T, 0.85 * k);
+    p226Arm(B, sd, T.clone(), _y6c.set(Math.cos(yaw) * sg * 0.5, -0.7, -Math.sin(yaw) * sg * 0.5)); }
+}
+
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
   if (!P190.init) p190Init();
@@ -15230,6 +15390,7 @@ function knockPed(pd, x, z, sp) {
 }
 const _qY = new THREE.Quaternion(), _qR = new THREE.Quaternion(), _AX = new THREE.Vector3(1, 0, 0), _AY = new THREE.Vector3(0, 1, 0);
 function updateDownPed(pd, dt) {
+  if (pd.state === 'stag') { p226StagTick(pd, dt); return; }
   if (pd.state === 'cop') { updateOfficer(pd, dt); return; }
   const g = groundAt(pd.px, pd.pz), P_ = pd.person;
   if (pd.state === 'fly') {
@@ -15249,9 +15410,9 @@ function updateDownPed(pd, dt) {
     if (pd.timer <= 0 && pd.hitKind === 'shot') {   // angeschossene Person verschwindet, spaeter laeuft eine andere dort
       pd.state = 'walk'; pd.hitKind = null; pd.s = Math.random() * pd.per; pd.panic = 0; pd.stand = false; pd.yawNow = undefined; P_.root.quaternion.identity(); playAnim(P_, 'Walk', 0); return;
     }
-    if (pd.timer <= 0) { pd.state = 'rise'; pd.timer = 1.2; pd.roll = pd.rollTarget; }
+    if (pd.timer <= 0) { pd.state = 'rise'; pd.timer = pd.riseT = (P226.on && P_.heroRig ? P226.K.rise : 1.2); pd.roll = pd.rollTarget; }
   } else if (pd.state === 'rise') {
-    pd.timer -= dt; const t = 1 - Math.max(0, pd.timer) / 1.2, e = t * t * (3 - 2 * t);
+    pd.timer -= dt; const t = 1 - Math.max(0, pd.timer) / (pd.riseT || 1.2), e = t * t * (3 - 2 * t);
     pd.roll = pd.rollTarget * (1 - e); pd.py = g + 0.12 * (1 - e);
     playAnim(P_, 'Idle', 0.4, 1);
     if (pd.timer <= 0) {
@@ -15292,6 +15453,7 @@ function updateDownPed(pd, dt) {
   }
   _qY.setFromAxisAngle(_AY, pd.yaw); _qR.setFromAxisAngle(_AX, pd.roll);
   P_.root.quaternion.copy(_qY).multiply(_qR); P_.root.position.set(pd.px, pd.py, pd.pz);
+  if (P226.on && P_.heroRig) p226Root(pd);
 }
 function pedPos(p) {   // Position auf dem Rundweg: [x, z, dx, dz, nx, nz] (n zeigt zur Strasse)
   const L = p.lp, s = ((p.s % p.per) + p.per) % p.per, q = plAt(L.P, L.cum, s);
@@ -15366,7 +15528,7 @@ function tickPerson(P_, dt, dist) {   // weit entfernte Personen ausblenden, mit
     P_.lookS += (P_.lookT - P_.lookS) * Math.min(1, dt * 5);
     if (Math.abs(P_.lookS) > 0.02 && P_.bones && P_.bones.head) { P_.root.updateMatrixWorld(true); rotateBoneWorld(P_.bones.head, _AY, P_.lookS); }   // Kopf dreht sich zum Spieler
     if (P_.hu > 0 || P_.huK > 0.02) p173HandsUp(P_, Math.max(dt, every));
-    if (P_.heroRig) { P186.go = 1; heroRetarget(P_.heroRig); }   // Jonas' Figuren (p171)
+    if (P_.heroRig) { P186.go = 1; heroRetarget(P_.heroRig); if (P_.p226pd) p226Pose(P_.p226pd, P_.heroRig); }   // Jonas' Figuren (p171)
   }
 }
 
@@ -17404,7 +17566,7 @@ function switchWeapon() {   // naechste eigene Waffe (Faust -> Pistole -> ...)
 wpnBtn.addEventListener('click', switchWeapon);
 atkBtn.addEventListener('pointerdown', (e) => { GUN.trigger = true; atkBtn.classList.add('down'); atkBtn.setPointerCapture(e.pointerId); e.preventDefault(); attack(); });
 { const up = () => { GUN.trigger = false; atkBtn.classList.remove('down'); }; atkBtn.addEventListener('pointerup', up); atkBtn.addEventListener('pointercancel', up); atkBtn.addEventListener('lostpointercapture', up); }
-function pedAlive(pd) { return !pd.clerk && !pd.gone && (!pd.state || pd.state === 'walk' || pd.state === 'fight' || pd.state === 'cower' || pd.state === 'cop'); }
+function pedAlive(pd) { return !pd.clerk && !pd.gone && (!pd.state || pd.state === 'walk' || pd.state === 'fight' || pd.state === 'cower' || pd.state === 'cop' || pd.state === 'stag'); }
 function pedXZ(pd) { const p = pd.person.root.position; return [p.x, p.z]; }
 function attack() {
   if (!onFoot || !isRunning() || mapId !== 'city' || !city || MP.ride || W.swim || TRN.on || SWIM.climb) return;
@@ -17520,6 +17682,7 @@ function startReload() { GUN.reload = GUN.weapon === 'shotgun' ? 2.0 : GUN.weapo
 let snapShake = 0;
 function hitPed(pd, dx, dz, kind) {
   const [x, z] = pedXZ(pd);
+  if (kind === 'punch' && P226.on && p226Stagger(pd, dx, dz, x, z)) return;
   pd.state = 'fly'; pd.px = x; pd.py = groundAt(x, z); pd.pz = z; pd.hitKind = kind;
   const v = kind === 'shot' ? 1.4 : 2.6;
   pd.vx = dx * v; pd.vz = dz * v; pd.vy = kind === 'shot' ? 0.6 : 1.8;
@@ -20855,7 +21018,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P214, P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P226, P214, P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
