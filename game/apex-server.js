@@ -4,7 +4,7 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), os = require('os');
 
-const PORT = +(process.argv[2] || process.env.PORT || 8080);
+let PORT = +(process.argv[2] || process.env.PORT || 8080);
 const MAX_PLAYERS = 16, TICK_HZ = 15;
 const COLORS = ['#e8402a', '#2e86c1', '#27ae60', '#f1c40f', '#8e44ad', '#e67e22', '#1abc9c', '#ec407a', '#95a5a6', '#d35400', '#3f51b5', '#7cb342', '#00acc1', '#c0ca33', '#6d4c41', '#ffffff'];
 
@@ -43,6 +43,15 @@ function onMessage(p, txt) {
     const f = [0, 1, 2, 3].includes(m.f) ? m.f : 1;
     p.s = { x: num(m.x, 5000), y: num(m.y, 500), z: num(m.z, 5000), yaw: num(m.yaw, 100), f, car: clean(m.car, 16), v: num(m.v, 200), a: clean(m.a, 12), cc: /^#[0-9a-f]{6}$/i.test(m.cc || '') ? m.cc : '', w: Number.isInteger(m.w) && m.w >= 0 && m.w < 10000 ? m.w : -1 };
     if (p.rideId) { p.s.f = 3; p.s.ride = p.rideId; p.s.seat = p.seat; } else if (p.s.f === 3) p.s.f = 1;
+    p.sT = Date.now();
+  } else if (m.t === 'trf' && p.name && p.id === TRF.host) {   // p215: Verkehr vom Rechner an alle anderen
+    const now = Date.now(); if (now - (p.lastTrf || 0) < 60 || !Array.isArray(m.c) || m.c.length > 80) return; p.lastTrf = now;
+    const c = m.c.map(a => Array.isArray(a) ? [num(a[0], 5000), num(a[1], 5000), num(a[2], 100), num(a[3], 200), (a[4] | 0) & 7] : [0, 0, 0, 0, 0]);
+    broadcast({ t: 'trf', c }, p);
+  } else if (m.t === 'trhit' && p.name && TRF.host && p.id !== TRF.host) {   // p215: Gast ist in ein Verkehrsauto gefahren
+    const h = players.get(TRF.host); if (!h) return;
+    const k = m.k | 0; if (k < 0 || k >= 80) return;
+    send(h, { t: 'trhit', k, vx: num(m.vx, 60), vz: num(m.vz, 60) });
   } else if (m.t === 'ride' && p.name) {   // Mitfahren: Fahrer + 2 Mitfahrer pro Auto
     const id = +m.id || 0;
     if (!id) { p.rideId = 0; p.seat = 0; if (p.s && p.s.f === 3) p.s.f = 1; return; }
@@ -127,6 +136,15 @@ function aucMsg(p, m) {
   }
 }
 const countPlayers = () => [...players.values()].filter(p => p.name).length;
+// p215: gemeinsamer Verkehr. Ein Spieler in der Stadt rechnet den Verkehr fuer alle (bleibt es, solange er in der Stadt ist).
+const TRF = { host: 0 };
+function trafficHost() {
+  const ok = (p) => p && p.name && p.s && Date.now() - (p.sT || 0) < 6000;
+  if (ok(players.get(TRF.host))) return TRF.host;
+  let h = 0; for (const p of players.values()) if (ok(p) && (!h || p.id < h)) h = p.id;
+  if (h !== TRF.host) { TRF.host = h; const q = players.get(h); if (q) log('Verkehr wird jetzt bei ' + q.name + ' berechnet'); }
+  return h;
+}
 function drop(p, why) {
   if (!players.has(p.id)) return;
   players.delete(p.id);
@@ -140,7 +158,7 @@ setInterval(() => {   // 15x pro Sekunde alle Positionen an alle schicken
     if (p.rideBad >= 8) { p.rideId = 0; p.seat = 0; if (p.s) p.s.f = 1; send(p, { t: 'ride', ok: false, end: true, why: d ? 'Der Fahrer ist ausgestiegen' : 'Der Fahrer ist offline' }); }
   }
   const list = []; for (const p of players.values()) if (p.name && p.s) list.push({ id: p.id, s: p.s });
-  if (list.length) broadcast({ t: 'snap', p: list });
+  if (list.length) broadcast({ t: 'snap', p: list, h: trafficHost() });
 }, 1000 / TICK_HZ);
 setInterval(() => {   // Verbindungen pruefen
   const now = Date.now();
@@ -215,8 +233,12 @@ server.on('upgrade', (req, sock) => {
   attach(sock);
 });
 function log(s) { const t = new Date().toLocaleTimeString('de-DE'); console.log('[' + t + '] ' + s); }
-server.on('error', e => { if (e.code === 'EADDRINUSE') console.log('Port ' + PORT + ' ist schon belegt. Läuft der Server schon? Sonst anderen Port: node apex-server.js 8081'); else console.log(e); process.exit(1); });
-server.listen(PORT, '0.0.0.0', () => {
+server.on('error', e => {
+  // p215: mit --internet einfach den naechsten freien Port nehmen (z. B. wenn die PC-App schon laeuft)
+  if (e.code === 'EADDRINUSE' && process.argv.includes('--internet') && PORT < 8090) { PORT++; setTimeout(() => server.listen(PORT, '0.0.0.0', onListen), 100); return; }
+  if (e.code === 'EADDRINUSE') console.log('Port ' + PORT + ' ist schon belegt. Läuft der Server schon? Sonst anderen Port: node apex-server.js 8081'); else console.log(e); process.exit(1); });
+server.listen(PORT, '0.0.0.0', onListen);
+function onListen() {
   const ips = []; for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) ips.push(a.address);
   console.log('==============================================');
   console.log(' APEX HORIZON Server läuft (Port ' + PORT + ')');
@@ -226,7 +248,106 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(' Dann im Menü auf ONLINE tippen. Beenden: Strg+C');
   console.log('==============================================');
   if (!process.argv.includes('--no-open')) openWindow('http://localhost:' + PORT + '/?online=1');
-});
+  if (process.argv.includes('--internet')) startTunnel();
+}
+// --- Internet-Link fuer Freunde (p215): oeffentlicher Tunnel, kein Konto noetig.
+// Nutzt das in Windows eingebaute ssh und, falls installiert, cloudflared. Siehe pickDienst().
+// Der Link aendert sich bei jedem Start. Er steht im Fenster, in FREUNDE-LINK.txt und in der Zwischenablage.
+let TUNNEL = { link: '', tries: 0 };
+function findCloudflared() {
+  const c = [path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'cloudflared', 'cloudflared.exe'), path.join(process.env.ProgramFiles || 'C:\\Program Files', 'cloudflared', 'cloudflared.exe'), path.join(__dirname, 'cloudflared.exe')];
+  for (const f of c) if (fs.existsSync(f)) return f;
+  try { const out = require('child_process').execSync(process.platform === 'win32' ? 'where cloudflared' : 'command -v cloudflared', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().split(/\r?\n/)[0].trim(); if (out) return out; } catch (e) {}
+  return null;
+}
+// Prueft von aussen, ob der Link wirklich zum Server fuehrt (Cloudflare-Schnelllinks sind manchmal kaputt).
+async function linkWorks(link) {
+  for (let i = 0; i < 7; i++) {
+    try { const r = await fetch(link + '/status', { signal: AbortSignal.timeout(15000) }); if (r.ok && /apex-horizon/.test(await r.text())) return true; } catch (e) {}
+    await new Promise(r => setTimeout(r, 10000));
+  }
+  return false;
+}
+// Dienste in dieser Reihenfolge: Cloudflare (schnell, ohne Zeitlimit), Pinggy (schnell, Link gilt 60 Minuten), localhost.run (Notnagel).
+// Ein Dienst, der zweimal hintereinander keinen erreichbaren Link liefert, wird uebersprungen.
+function pickDienst() {
+  TUNNEL.fails = TUNNEL.fails || {};
+  const liste = [];
+  const cf = findCloudflared();
+  if (cf) liste.push({ name: 'Cloudflare', key: 'cf', exe: cf });
+  liste.push({ name: 'Pinggy', key: 'pg' }, { name: 'localhost.run', key: 'lr' });
+  const LIMIT = { cf: 1, pg: 2, lr: 2 };
+  let d = liste.find(x => (TUNNEL.fails[x.key] || 0) < LIMIT[x.key]);
+  if (!d) { TUNNEL.fails = {}; d = liste[0]; }
+  return d;
+}
+function startTunnel() {
+  const { spawn, exec } = require('child_process');
+  const os = require('os');
+  const d = pickDienst();
+  let ssh;
+  if (d.key === 'cf') ssh = spawn(d.exe, ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + PORT], { windowsHide: true });
+  else if (d.key === 'pg') {
+    // Pinggy fragt nach einem Passwort, das leer bleiben darf: das liefert eine kleine Hilfsdatei.
+    const ask = path.join(os.tmpdir(), process.platform === 'win32' ? 'apex-leer-passwort.cmd' : 'apex-leer-passwort.sh');
+    try { fs.writeFileSync(ask, process.platform === 'win32' ? '@echo.\r\n' : '#!/bin/sh\necho\n', { mode: 0o755 }); } catch (e) {}
+    ssh = spawn('ssh', ['-p', '443', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'PubkeyAuthentication=no', '-o', 'ServerAliveInterval=30', '-o', 'ExitOnForwardFailure=yes', '-R', '0:127.0.0.1:' + PORT, 'a.pinggy.io'],
+      { windowsHide: true, env: Object.assign({}, process.env, { SSH_ASKPASS: ask, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || 'x' }) });
+  } else ssh = spawn('ssh', ['-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30', '-o', 'ExitOnForwardFailure=yes', '-R', '80:127.0.0.1:' + PORT, 'nokey@localhost.run', '--', '--output', 'json'], { windowsHide: true });
+  log('Stelle Internet-Link her (' + d.name + ') …');
+  let rest = '', hatteLink = false;
+  const onData = (buf) => {
+    rest += String(buf); if (rest.length > 200000) rest = rest.slice(-20000);
+    if (d.key === 'pg') { const m = /https:\/\/[a-z0-9-]+\.(?:run\.)?(?:pinggy-free\.link|free\.pinggy\.net|free\.pinggy\.link|a\.pinggy\.link)/i.exec(rest); if (m) gotLink(m[0]); return; }
+    const lines = rest.split('\n'); rest = lines.pop();
+    for (const ln of lines) {
+      if (d.key === 'cf') { const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(ln); if (m && !/\/\/api\./i.test(m[0])) gotLink(m[0]); continue; }
+      let ev; try { ev = JSON.parse(ln); } catch (e) { continue; }
+      const adr = ev && ev.type === 'run.localhost.tunnel.registered' && ev.data && ev.data.address;
+      if (adr && /^[a-z0-9.-]+$/i.test(adr)) gotLink('https://' + adr);
+    }
+  };
+  const gotLink = async (link) => {
+    if (link === TUNNEL.link || link === TUNNEL.checking) return;
+    hatteLink = true; TUNNEL.checking = link;
+    log('Link erhalten, pruefe ob er von aussen erreichbar ist …');
+    const ok = await linkWorks(link);
+    if (TUNNEL.checking !== link) return;
+    TUNNEL.checking = '';
+    if (!ok) {
+      TUNNEL.fails[d.key] = (TUNNEL.fails[d.key] || 0) + 1; TUNNEL.tries = 0;
+      log(d.name + '-Link ist von aussen nicht erreichbar' + (TUNNEL.fails[d.key] >= (d.key === 'cf' ? 1 : 2) ? ', nehme den naechsten Dienst.' : ', versuche einen neuen.'));
+      try { ssh.kill(); } catch (e) {}
+      return;
+    }
+    TUNNEL.fails[d.key] = 0;
+    TUNNEL.link = link; TUNNEL.tries = 0;
+    try { fs.writeFileSync(path.join(__dirname, 'FREUNDE-LINK.txt'), TUNNEL.link + '\r\n'); } catch (e) {}
+    if (process.platform === 'win32') { const c = exec('clip'); c.stdin.end(TUNNEL.link); }
+    console.log('');
+    console.log('##############################################');
+    console.log('  LINK FUER DEINEN FREUND (schon kopiert, einfach in WhatsApp einfuegen):');
+    console.log('');
+    console.log('     ' + TUNNEL.link);
+    console.log('');
+    console.log('  Er oeffnet den Link im Browser und tippt im Menue auf ONLINE.');
+    console.log('  Fenster offen lassen, solange ihr spielt.');
+    if (d.key === 'pg') console.log('  (Dieser Link gilt 60 Minuten. Danach steht hier automatisch ein neuer.)');
+    console.log('##############################################');
+    console.log('');
+  };
+  ssh.stdout.on('data', onData); if (d.key === 'cf') ssh.stderr.on('data', onData);
+  ssh.on('error', (e) => log('Internet-Link geht nicht (' + e.message + ')'));
+  ssh.on('close', () => {
+    if (!hatteLink && !TUNNEL.checking) { TUNNEL.fails[d.key] = (TUNNEL.fails[d.key] || 0) + 1; }
+    TUNNEL.link = ''; TUNNEL.checking = ''; TUNNEL.tries++;
+    const wait = Math.min(60, 3 * TUNNEL.tries);
+    log('Internet-Link getrennt, neuer Versuch in ' + wait + ' s (der Link ändert sich dann)');
+    setTimeout(startTunnel, wait * 1000);
+  });
+  TUNNEL.proc = ssh;
+  if (!TUNNEL.exitHook) { TUNNEL.exitHook = true; process.on('exit', () => { try { TUNNEL.proc.kill(); } catch (e) {} }); for (const s of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(s, () => process.exit(0)); }
+}
 // Spielfenster automatisch oeffnen: unter Windows als eigenes App-Fenster (Edge), sonst im Standard-Browser
 function openWindow(url) {
   const { exec } = require('child_process');

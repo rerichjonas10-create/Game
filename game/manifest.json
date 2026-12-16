@@ -1,15 +1,15 @@
 {
  "game": "apex-horizon",
- "version": "1.0.104",
- "built": "2026-12-16T19:28:59Z",
+ "version": "1.0.105",
+ "built": "2026-12-16T19:57:53Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16504863,
-   "sha256": "a80181330afbf91f99eab0db617407997be3a9ca1f1e4bd8d2e3c77017515a28"
+   "size": 16509863,
+   "sha256": "cc68a56e2eb4d1afd5777a0837ff1a233e2f57fbe6e18f1dc9efc7782d4e9f07"
   },
   "apex-server.js": {
-   "size": 17474,
-   "sha256": "3ef72bf4c8e8dead7dcf26a6692f405106b0643b5a65aa8214833d6bf29b2f24"
+   "size": 25619,
+   "sha256": "4a89d75ad1c80e03f2a0865c5da5b4ec843f31bc5b83a362a3be088c90a0d5fd"
   },
   "auktion.txt": {
    "size": 836420,

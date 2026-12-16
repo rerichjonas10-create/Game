@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.104 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.105 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -12760,6 +12760,7 @@ function trStep(c, dt, time, cars) {   // ein Auto auf dem Graph bewegen (setzt 
   const consider = (ox, oz) => { const dx = ox - c.x, dz = oz - c.z, ah = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx); if (ah > 0 && ah < 30 && lat < 2.4) gap = Math.min(gap, ah - 5); };
   if (c.ignore <= 0) for (const o of cars) if (o !== c && !o.wreck) consider(o.x, o.z);
   consider(st.x, st.z);
+  if (MP.on) for (const p of MP.peers.values()) if (p.g.visible && p.s && p.s.f !== 2) consider(p.x, p.z);   // p215: auch vor anderen Spielern bremsen
   for (const o of city.parked.cars) if (o.moved) consider(o.x, o.z);
   for (const o of city.policeCars.cops) if (o.active) consider(o.x, o.z);
   gap = Math.min(gap, ufGap(c, fx, fz, dt));   // p182: Spielfigur auf der Strasse
@@ -14325,10 +14326,11 @@ const TAIL_ON = srgb('#ff2a1a'), TAIL_OFF = srgb('#5a0c08'), GLOW_ON = srgb('#ff
 function updateTraffic(dt, time) {
   const T = city.traffic, cars = T.cars, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const wm = new THREE.Matrix4(), wb = new THREE.Matrix4(), off = new THREE.Matrix4();
-  if (cars.length) { TR.rr = (TR.rr + 1) % cars.length; const c = cars[TR.rr], px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z;
-    if (c && !c.wreck && !(c.crash > 0) && Math.hypot(c.x - px, c.z - pz) > 320) trRespawn(c, px, pz, 110, 260, cars); }
+  const mpF = mpTrfFollow(cars, dt);   // p215: Online-Gast zeigt den Verkehr des Rechners
+  if (cars.length && !mpF) { TR.rr = (TR.rr + 1) % cars.length; const c = cars[TR.rr], px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z, A = mpTrfAnchors(px, pz);
+    if (c && !c.wreck && !(c.crash > 0) && A.every(a => Math.hypot(c.x - a[0], c.z - a[1]) > 320)) { const a = A[TR.rr % A.length]; trRespawn(c, a[0], a[1], 110, 260, cars); } }
   for (const c of cars) {
-    if (c.wreck) continue;   // liegt als Wrack herum (eigene Physik)
+    if (c.wreck || (mpF && !(c.crash > 0))) continue;   // liegt als Wrack herum (eigene Physik)
     if (c.crash > 0) {   // nach Unfall: weggeschoben, dreht sich aus, steht kurz
       c.crash -= dt; c.v = 0; c.braking = true;
       c.x += c.kx * dt; c.z += c.kz * dt; c.yaw += c.kspin * dt;
@@ -14566,6 +14568,7 @@ function dentWreck(w, wx, wy, wz, nx, nz, sev) {   // Delle: Punkte um die Aufpr
 }
 // Stoss vom Spieler-Auto auf ein NPC-Auto (Verkehr oder geparkt). n = Richtung vom Spieler zum NPC.
 function crashNpc(src, c, k, nx, nz, vn, px, pz) {
+  if (src === city.traffic && !c.wreck && mpTrfClient()) { c.mpW = true; mpTrfHitOut(k, nx * vn * 0.5, nz * vn * 0.5); }   // p215
   try { p201Hit(vn, px, pz); } catch (e) {}   // p201
   const w = c.wreck || makeWreck(src, c, k);
   if (st.time - w.lastHit < 0.15) return; w.lastHit = st.time;
@@ -18941,9 +18944,10 @@ function updateSelfSeat(dt) {
 // ---------------------------------------------------------------------------
 // Online-Mehrspieler: Server laeuft auf einem PC (apex-server.js), alle oeffnen das Spiel ueber dessen Adresse.
 // Jeder Client schickt 10x pro Sekunde seinen Zustand, der Server verteilt 15x pro Sekunde alle Zustaende.
-// Verkehr, Fussgaenger und Polizei laufen weiter pro Spieler (nicht synchron).
+// p215: Der Verkehr ist fuer alle gleich: ein Spieler (vom Server bestimmt, MP.host) rechnet ihn, die anderen zeigen ihn.
+// Fussgaenger und Polizei laufen weiter pro Spieler (nicht synchron).
 // ---------------------------------------------------------------------------
-const MP = { on: false, ws: null, id: 0, name: '', col: '#ffb020', peers: new Map(), sendT: 0, status: '' };
+const MP = { on: false, ws: null, id: 0, name: '', col: '#ffb020', peers: new Map(), sendT: 0, status: '', host: 0, trf: null, trfOn: false };
 const mpGroup = new THREE.Group(); scene.add(mpGroup);
 function mpCanHost() { return /^https?:$/.test(location.protocol) && !/claude\.(ai|site)|claudeusercontent|anthropic/i.test(location.host); }
 function mpUi(msg) { MP.status = msg; const el = document.getElementById('mpStatus'); if (el) el.textContent = msg; }
@@ -18977,7 +18981,9 @@ function mpOnMsg(m) {
     mpRenderList();
   } else if (m.t === 'join') { mpPeer(m.id, m.name, m.col); toast(m.name + ' ist online'); mpRenderList(); }
   else if (m.t === 'leave') { const p = MP.peers.get(m.id); if (p) { mpGroup.remove(p.g); MP.peers.delete(m.id); } toast(m.name + ' ist gegangen'); mpRenderList(); }
-  else if (m.t === 'snap') { const now = performance.now(); for (const e of m.p) { if (e.id === MP.id) continue; const p = MP.peers.get(e.id); if (p) { p.s = e.s; p.t = now; if (!p.seen) { p.seen = true; p.x = e.s.x; p.z = e.s.z; p.y = e.s.y; p.yaw = e.s.yaw; } } } }
+  else if (m.t === 'snap') { MP.host = m.h || 0; const now = performance.now(); for (const e of m.p) { if (e.id === MP.id) continue; const p = MP.peers.get(e.id); if (p) { p.s = e.s; p.t = now; if (!p.seen) { p.seen = true; p.x = e.s.x; p.z = e.s.z; p.y = e.s.y; p.yaw = e.s.yaw; } } } }
+  else if (m.t === 'trf') { if (Array.isArray(m.c)) MP.trf = { c: m.c, t: performance.now() }; }   // p215
+  else if (m.t === 'trhit') mpTrfHitIn(m);
   else if (m.t === 'chat') { mpChatLine(m.name, m.m); }
   else if (m.t === 'sale') mpSale(m);
   else if (m.t === 'bought') mpBought(true);
@@ -18990,6 +18996,62 @@ function mpOnMsg(m) {
     else if (m.end) mpRideExit(m.why || 'Fahrt beendet', true);
     else toast(m.why || 'Kein Platz frei');
   } else if (m.t === 'rider') toast(m.name + ' fährt bei dir mit');
+}
+// p215: gemeinsamer Verkehr. Der Server bestimmt einen Spieler (MP.host), dessen Spiel den Verkehr rechnet.
+// Er schickt 10x pro Sekunde alle Verkehrsautos [x, z, yaw, v, Flags], die anderen zeigen genau diese Autos (weich nachgefuehrt).
+// Faehrt ein Gast in ein Auto, meldet er das dem Rechner (trhit), der macht daraus ein Wrack, das alle sehen.
+function mpTrfClient() { return MP.on && MP.host > 0 && MP.host !== MP.id; }
+function mpTrfAnchors(px, pz) {   // Verkehr bleibt um alle Spieler herum, nicht nur um den Rechner
+  const A = [[px, pz]]; if (MP.on && MP.host === MP.id) for (const p of MP.peers.values()) if (p.g.visible && p.s) A.push([p.x, p.z]); return A;
+}
+function mpTrfSend() {
+  if (!MP.on || MP.host !== MP.id || !MP.peers.size || !city || !city.traffic || mapId !== 'city') return;
+  const r2 = v => Math.round((v || 0) * 100) / 100;
+  const c = city.traffic.cars.map(o => [r2(o.x), r2(o.z), Math.round((o.yaw || 0) * 1000) / 1000, r2(o.v), (o.braking ? 1 : 0) | (o.wreck ? 2 : 0) | (o.crash > 0 ? 4 : 0)]);
+  MP.ws.send(JSON.stringify({ t: 'trf', c }));
+}
+function mpTrfFollow(cars, dt) {
+  const D = MP.trf, on = MP.on && MP.host !== MP.id && D && performance.now() - D.t < 2500 && mapId === 'city';   // kurzer Rechner-Wechsel: weiter folgen
+  if (!on) {   // wieder selbst rechnen: Autos neu auf die Strassen setzen
+    if (MP.trfOn) { MP.trfOn = false; const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z; for (const c of cars) { c.mpOff = false; c.mpW = false; if (!c.wreck && !mpTrfSnap(c)) trRespawn(c, px, pz, 40, 260, cars); } }
+    return false;
+  }
+  MP.trfOn = true;
+  const lead = Math.min(0.15, (performance.now() - D.t) / 1000), k = 1 - Math.exp(-dt * 10);
+  cars.forEach((c, i) => {
+    const d = D.c[i];
+    if (!Array.isArray(d) || d.length < 5) { c.mpOff = true; c.x = c.z = 1e5; c.v = 0; return; }   // der Rechner hat weniger Autos
+    c.mpOff = false;
+    if (c.wreck || c.crash > 0) return;
+    if (d[4] & 2) {   // beim Rechner ein Wrack
+      if (!c.mpW) { c.mpW = true; c.x = d[0]; c.z = d[1]; c.yaw = d[2]; c.v = 0; try { makeWreck(city.traffic, c, i); } catch (e) { console.error(e); } }
+      else { c.x = c.z = 1e5; c.v = 0; }
+      return;
+    }
+    c.mpW = false;
+    const tx = d[0] + Math.sin(d[2]) * d[3] * lead, tz = d[1] + Math.cos(d[2]) * d[3] * lead;
+    if (Math.hypot(tx - c.x, tz - c.z) > 20) { c.x = tx; c.z = tz; c.yaw = d[2]; c.p197v = undefined; }
+    else { c.x += (tx - c.x) * k; c.z += (tz - c.z) * k; let dy = d[2] - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * k; }
+    c.v = d[3]; c.braking = !!(d[4] & 1); c.spin = (c.spin || 0) + c.v / 0.32 * dt;
+  });
+  return true;
+}
+function mpTrfSnap(c) {   // Auto bleibt, wo es gerade ist: auf die naechste passende Spur setzen (ohne Sprung)
+  if (!TR.samp) trPrep(); if (!(Math.abs(c.x) < 9e4)) return false;
+  let best = null;
+  for (const q of TR.samp) { if (Math.abs(q[2] - c.x) > 30 || Math.abs(q[3] - c.z) > 30) continue;
+    for (const dir of [1, -1]) { const L = trLane(q[0], dir, q[1]); let da = Math.atan2(L[2], L[3]) - c.yaw; da = Math.abs(Math.atan2(Math.sin(da), Math.cos(da)));
+      const sc = Math.hypot(L[0] - c.x, L[1] - c.z) + da * 8; if (da < 1.2 && (!best || sc < best.sc)) best = { sc, q, dir }; } }
+  if (!best || best.sc > 20) return false;
+  const e = best.q[0]; let s = best.q[1], dm = 1e9;   // genaue Stelle auf der Spur suchen
+  for (let ds = -20; ds <= 20; ds += 0.5) { const s2 = Math.max(0, Math.min(e.len, best.q[1] + ds)), L = trLane(e, best.dir, s2), d = Math.hypot(L[0] - c.x, L[1] - c.z); if (d < dm) { dm = d; s = s2; } }
+  const v = c.v; trPlace(c, e, best.dir, s); c.v = v; c.p197v = undefined; return true;
+}
+function mpTrfHitOut(k, vx, vz) { if (MP.ws && MP.ws.readyState === 1) MP.ws.send(JSON.stringify({ t: 'trhit', k, vx: Math.round(vx * 10) / 10, vz: Math.round(vz * 10) / 10 })); }
+function mpTrfHitIn(m) {
+  if (!MP.on || MP.host !== MP.id || !city || !city.traffic) return;
+  const k = m.k | 0, c = city.traffic.cars[k]; if (!c || c.wreck) return;
+  try { const w = makeWreck(city.traffic, c, k); w.vx += +m.vx || 0; w.vz += +m.vz || 0; } catch (e) { console.error(e); }
 }
 function mpClearPeers() { for (const p of MP.peers.values()) mpGroup.remove(p.g); MP.peers.clear(); }
 // Darstellung eines anderen Spielers: deine Spielfigur (wie bei dir), sein echtes Auto in seiner Farbe, Namensschild darueber
@@ -19096,7 +19158,7 @@ function updateMP(dt) {
       : BOAT.on ? { x: BOAT.cur.x, y: HARB.WY, z: BOAT.cur.z, yaw: BOAT.cur.yaw, f: 2, v: BOAT.cur.v, car: BOAT.cur.id } : f ? { x: W.x, y: W.y, z: W.z, yaw: W.yaw, f: 1, v: W.speed, a: WORK.on ? 'work' : CHAIR.on ? 'sit' : SNEAK.on ? 'sneak' : a, w: WORK.on && city ? city.shops.indexOf(WORK.shop) : -1 }
       : { x: st.x, y: 0, z: st.z, yaw: st.yaw, f: 0, car: curCar, v: Math.abs(st.vLong), cc: curCol ? '#' + curCol.clone().convertLinearToSRGB().getHexString() : '' };
     for (const k of ['x', 'y', 'z', 'yaw', 'v']) s[k] = Math.round(s[k] * 100) / 100;
-    s.t = 'st'; MP.ws.send(JSON.stringify(s));
+    s.t = 'st'; MP.ws.send(JSON.stringify(s)); mpTrfSend();   // p215
   }
   const now = performance.now(), k = 1 - Math.exp(-dt * 12);
   for (const p of MP.peers.values()) {
