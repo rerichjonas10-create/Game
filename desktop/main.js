@@ -3,7 +3,7 @@
 // - zeigt das Spiel im eigenen Vollbild-Fenster, ohne Browser
 // - holt neue Spielversionen automatisch (updater.js) und uebernimmt den alten Spielstand (oldsave.js)
 'use strict';
-const { app, BrowserWindow, ipcMain, screen, utilityProcess, shell, Menu, net: enet, session } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, utilityProcess, shell, Menu, net: enet, session, clipboard } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), net = require('net'), http = require('http');
 const updater = require('./updater');
 
@@ -23,7 +23,7 @@ Menu.setApplicationMenu(null);
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
-let launcher = null, gameWins = [], server = null, serverLog = '';
+let launcher = null, gameWins = [], server = null, serverLog = '', serverInternet = false;
 let status = { phase: 'start', text: 'Startet …', version: '', progress: 0, duo: false, lan: [], appVersion: app.getVersion() };
 let oldSave = null;   // { data, from }
 
@@ -80,7 +80,7 @@ function lanAddrs() {
   for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push('http://' + a.address + ':' + PORT);
   return out;
 }
-async function startServer() {
+async function startServer(internet) {
   if (!(await portFree(PORT))) {
     if (await isApexServer()) {   // z. B. der Online-Server fuers Internet laeuft schon: einfach mitbenutzen
       log('Port ' + PORT + ': vorhandener APEX-Server wird mitbenutzt');
@@ -89,8 +89,9 @@ async function startServer() {
     setStatus({ phase: 'busy', text: 'Ein anderes Programm belegt Port 8080. Bitte es schliessen und dann ERNEUT VERSUCHEN tippen.' });
     return false;
   }
-  server = utilityProcess.fork(path.join(GAME, 'apex-server.js'), [String(PORT), '--no-open'], { cwd: GAME, stdio: 'pipe', serviceName: 'APEX HORIZON Server' });
-  server.stdout.on('data', (d) => { serverLog += d; log('[server] ' + String(d).trim()); });
+  serverInternet = !!internet;
+  server = utilityProcess.fork(path.join(GAME, 'apex-server.js'), [String(PORT), '--no-open'].concat(internet ? ['--internet'] : []), { cwd: GAME, stdio: 'pipe', serviceName: 'APEX HORIZON Server' });
+  server.stdout.on('data', (d) => { serverLog += d; if (serverLog.length > 300000) serverLog = serverLog.slice(-50000); log('[server] ' + String(d).trim()); onServerOut(); });
   server.stderr.on('data', (d) => { serverLog += d; log('[server!] ' + String(d).trim()); });
   server.on('exit', (c) => { log('Server beendet: ' + c); server = null; });
   for (let i = 0; i < 50; i++) { if (await ping()) return true; await new Promise((r) => setTimeout(r, 100)); }
@@ -119,6 +120,83 @@ async function boot() {
   if (!(await startServer())) return;
   const m = updater.readManifest(GAME);
   setStatus({ phase: 'ready', text: '', version: m ? m.version : '', duo: fs.existsSync(path.join(GAME, 'zwei-spieler.js')), lan: lanAddrs(), oldSave: !!oldSave });
+}
+
+
+// ---- Online mit Code -------------------------------------------------------------
+// Gastgeber: Server laeuft mit --internet (Tunnel-Link). Die App legt den Link unter einem kurzen Code ab (ntfy.sh, Thema
+// apexhorizon-<code>). Freunde tippen den Code ein, ihre App holt den Link und verbindet ihr eigenes Spiel (eigener Spielstand)
+// per WebSocket mit dem Server des Gastgebers.
+const RELAY = process.env.APEX_RELAY || 'https://ntfy.sh/';   // APEX_RELAY nur fuer Tests
+const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+let hostSt = { on: false, code: '', link: '', text: '' }, joinWs = '';
+function myCode() {
+  const f = path.join(USER, 'online-code.txt');
+  try { const c = fs.readFileSync(f, 'utf8').trim(); if (/^[A-Z2-9]{6}$/.test(c)) return c; } catch (e) {}
+  let c = ''; const b = require('crypto').randomBytes(6); for (const x of b) c += ABC[x % ABC.length];
+  try { fs.writeFileSync(f, c); } catch (e) {}
+  return c;
+}
+const topic = (c) => 'apexhorizon-' + String(c).toLowerCase();
+async function publishLink(code, link) {
+  for (let i = 0; i < 3; i++) {
+    try { const r = await enet.fetch(RELAY + topic(code), { method: 'POST', body: JSON.stringify({ link, t: Date.now() }), headers: { 'Title': 'APEX HORIZON' } }); if (r.ok) return true; } catch (e) { log('Code ablegen: ' + e.message); }
+    await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
+  }
+  return false;
+}
+async function resolveCode(code) {
+  const r = await enet.fetch(RELAY + topic(code) + '/json?poll=1&since=12h');
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  let link = '';
+  for (const ln of (await r.text()).split('\n')) { try { const ev = JSON.parse(ln); if (ev.event === 'message') { const m = JSON.parse(ev.message); if (/^https:\/\/[a-z0-9.-]+$/i.test(m.link) || (process.env.APEX_RELAY && /^http:\/\/[0-9.:]+$/.test(m.link))) link = m.link; } } catch (e) {} }
+  return link;
+}
+async function apexAt(link) {
+  try { const r = await enet.fetch(link + '/status', { headers: { 'User-Agent': 'apex-horizon-app' } }); return r.ok && /apex-horizon/.test(await r.text()); } catch (e) { return false; }
+}
+let lastLink = '';
+function onServerOut() {
+  const all = serverLog.match(/LINK FUER DEINEN FREUND[^\n]*\n\s*\n\s*(https:\/\/\S+)/g);
+  if (!all) return;
+  const link = /(https:\/\/\S+)\s*$/.exec(all[all.length - 1])[1];
+  if (link === lastLink) return;
+  lastLink = link; hostSt.link = link;
+  publishLink(hostSt.code, link).then((ok) => {
+    hostSt.text = ok ? 'Bereit! Freunde tippen in ihrer App BEITRETEN und diesen Code ein.' : 'Internet-Link steht, aber der Code konnte nicht gespeichert werden. Bitte nochmal FREUNDE EINLADEN tippen.';
+    sendHost();
+  });
+}
+function sendHost() { setStatus({ host: Object.assign({}, hostSt) }); }
+async function startHosting() {
+  hostSt = { on: true, code: myCode(), link: '', text: 'Internet-Verbindung wird aufgebaut … (bis zu 1 Minute)' };
+  try { clipboard.writeText(hostSt.code); } catch (e) {}
+  sendHost();
+  if (server && !serverInternet) {   // eigener Server ohne Internet: mit --internet neu starten
+    const old = server; await new Promise((r) => { old.once('exit', r); old.kill(); setTimeout(r, 3000); });
+    server = null; lastLink = ''; serverLog = '';
+    await new Promise((r) => setTimeout(r, 300));
+    if (!(await startServer(true))) { hostSt.text = 'Server-Neustart ging nicht.'; sendHost(); return; }
+  } else if (!server) {   // fremder Server laeuft schon (z. B. APEX HORIZON ONLINE.bat): seinen Link aus der Datei nehmen
+    const f = [path.join(os.homedir(), 'Downloads', 'games', 'apex-horizon', 'FREUNDE-LINK.txt')].find((x) => fs.existsSync(x));
+    const link = f && fs.readFileSync(f, 'utf8').trim();
+    if (link && await apexAt(link)) { lastLink = link; hostSt.link = link; const ok = await publishLink(hostSt.code, link); hostSt.text = ok ? 'Bereit! Freunde tippen in ihrer App BEITRETEN und diesen Code ein.' : 'Code konnte nicht gespeichert werden.'; }
+    else hostSt.text = 'Hier laeuft schon ein anderer Spiel-Server ohne Internet-Link. Bitte die App neu starten.';
+    sendHost(); return;
+  } else onServerOut();
+  setTimeout(() => { if (hostSt.on && !hostSt.link) { hostSt.text = 'Das dauert laenger als sonst. Bleib im Menue, der Code kommt gleich.'; sendHost(); } }, 60000);
+}
+async function joinCode(code) {
+  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) return { ok: false, text: 'Der Code hat 6 Zeichen.' };
+  let link = '';
+  try { link = await resolveCode(code); } catch (e) { return { ok: false, text: 'Keine Internetverbindung (' + e.message + ').' }; }
+  if (!link) return { ok: false, text: 'Diesen Code gibt es nicht. Ist dein Freund im Menue auf FREUNDE EINLADEN gegangen?' };
+  if (!(await apexAt(link))) return { ok: false, text: 'Die Welt deines Freundes ist gerade nicht erreichbar. Laeuft seine App noch?' };
+  joinWs = link.replace(/^http/, 'ws') + '/ws';
+  log('Beitreten: ' + code + ' -> ' + link);
+  play('join');
+  return { ok: true };
 }
 
 // ---- Grafik-Bibliothek (three.js r128) aus der App statt aus dem Internet: Spiel laeuft auch offline ----
@@ -180,7 +258,8 @@ function play(mode) {
     });
   } else {
     const w = makeWin({ fullscreen: true });
-    w.loadURL(base + (mode === 'online' ? '?online=1' : ''));
+    if (mode !== 'join') joinWs = '';
+    w.loadURL(base + (mode === 'online' || mode === 'join' ? '?online=1' : ''));
     w.on('closed', () => onGameClosed(w));
     gameWins.push(w);
   }
@@ -194,6 +273,10 @@ function onGameClosed(w) {
 
 ipcMain.on('play', (e, mode) => play(mode));
 ipcMain.on('quit', () => app.quit());
+ipcMain.on('host', () => { if (status.phase === 'ready') startHosting(); });
+ipcMain.handle('join', (e, code) => (status.phase === 'ready' ? joinCode(code) : { ok: false, text: 'Bitte kurz warten, das Spiel startet noch.' }));
+ipcMain.on('join-ws', (e) => { e.returnValue = joinWs || null; });
+ipcMain.on('copy', (e, t) => { try { clipboard.writeText(String(t)); } catch (x) {} });
 ipcMain.on('retry', async () => { if (status.phase === 'busy' || status.phase === 'error') { setStatus({ phase: 'update', text: 'Starte …' }); if (await startServer()) setStatus({ phase: 'ready', text: '', lan: lanAddrs() }); } });
 ipcMain.on('open', (e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 ipcMain.on('oldsave-get', (e) => { e.returnValue = oldSave ? oldSave.data : null; });

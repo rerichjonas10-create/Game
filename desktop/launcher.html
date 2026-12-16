@@ -30,6 +30,12 @@
   .foot b { color: #c9d2db; font-weight: 600; }
   .ver { position: fixed; right: 18px; bottom: 14px; font-size: 12px; color: #5d6a77; }
   .hidden { display: none !important; }
+  .lbl { letter-spacing: .25em; font-size: 13px; color: #9aa7b4; text-transform: uppercase; margin-bottom: 10px; }
+  .code { font-size: 64px; font-weight: 800; letter-spacing: .18em; color: #ffab1a; text-shadow: 0 0 24px rgba(255,171,26,.35); margin-bottom: 8px; font-family: Consolas, monospace; }
+  .msg { min-height: 44px; color: #b8c3cf; font-size: 15px; margin-bottom: 18px; line-height: 1.45; }
+  input#codeIn { width: 100%; font: 800 48px Consolas, monospace; letter-spacing: .25em; text-align: center; text-transform: uppercase; padding: 12px; margin-bottom: 12px;
+    border-radius: 12px; border: 2px solid #2b3642; background: #0e141b; color: #ffab1a; outline: none; }
+  input#codeIn:focus { border-color: #ffab1a; }
 </style>
 </head>
 <body>
@@ -40,11 +46,34 @@
   <div class="btns" id="btns">
     <button class="main" id="solo" disabled>SPIELEN<small>Allein in deiner Stadt</small></button>
     <div class="row">
-      <button id="online" disabled>ONLINE<small>Mit Freunden in einer Welt</small></button>
+      <button id="online" disabled>FREUNDE EINLADEN<small>Du bekommst einen Code</small></button>
+      <button id="joinb" disabled>BEITRETEN<small>Mit dem Code eines Freundes</small></button>
+    </div>
+    <div class="row">
       <button id="duo" disabled>ZU ZWEIT<small>2 Bildschirme, 2 Controller</small></button>
+      <button id="quit">BEENDEN<small>&nbsp;</small></button>
     </div>
     <button id="retry" class="hidden">ERNEUT VERSUCHEN</button>
-    <button id="quit">BEENDEN</button>
+  </div>
+
+  <div class="panel hidden" id="hostP">
+    <div class="lbl">Dein Code für Freunde</div>
+    <div class="code" id="code">······</div>
+    <div class="msg" id="hostMsg"></div>
+    <div class="btns">
+      <button class="main" id="hostGo">LOSFAHREN<small>Freunde kommen dazu, sobald sie den Code eingeben</small></button>
+      <div class="row"><button id="hostCopy">CODE KOPIEREN</button><button class="back">ZURÜCK</button></div>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="joinP">
+    <div class="lbl">Code deines Freundes</div>
+    <input id="codeIn" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+    <div class="msg" id="joinMsg"></div>
+    <div class="btns">
+      <button class="main" id="joinGo">BEITRETEN</button>
+      <button class="back">ZURÜCK</button>
+    </div>
   </div>
 
   <div class="status" id="status">Startet …</div>
@@ -62,14 +91,27 @@
   const $ = (id) => document.getElementById(id);
   const btn = { solo: $('solo'), online: $('online'), duo: $('duo') };
   btn.solo.onclick = () => window.apex.play('solo');
-  btn.online.onclick = () => window.apex.play('online');
+  const show = (id) => { for (const x of ['btns', 'hostP', 'joinP']) $(x).classList.toggle('hidden', x !== id); };
+  btn.online.onclick = () => { show('hostP'); window.apex.host(); setTimeout(() => $('hostGo').focus(), 50); };
+  $('joinb').onclick = () => { show('joinP'); $('joinMsg').textContent = ''; setTimeout(() => $('codeIn').focus(), 50); };
+  document.querySelectorAll('.back').forEach((b) => { b.onclick = () => { show('btns'); btn.solo.focus(); }; });
+  $('hostGo').onclick = () => window.apex.play('online');
+  $('hostCopy').onclick = () => { window.apex.copy($('code').textContent); $('hostCopy').textContent = 'KOPIERT'; setTimeout(() => { $('hostCopy').textContent = 'CODE KOPIEREN'; }, 1500); };
+  $('codeIn').addEventListener('input', () => { $('codeIn').value = $('codeIn').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+  $('codeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinGo').click(); });
+  $('joinGo').onclick = async () => {
+    $('joinGo').disabled = true; $('joinMsg').textContent = 'Suche die Welt deines Freundes …';
+    const r = await window.apex.join($('codeIn').value);
+    $('joinGo').disabled = false; $('joinMsg').textContent = r.ok ? 'Verbunden, das Spiel startet …' : r.text;
+  };
   btn.duo.onclick = () => window.apex.play('duo');
   $('retry').onclick = () => window.apex.retry();
   $('quit').onclick = () => window.apex.quit();
 
   window.apex.onStatus((s) => {
     const ready = s.phase === 'ready';
-    btn.solo.disabled = btn.online.disabled = !ready;
+    btn.solo.disabled = btn.online.disabled = $('joinb').disabled = !ready;
+    if (s.host) { $('code').textContent = s.host.code || '······'; $('hostMsg').textContent = s.host.text || ''; }
     btn.duo.disabled = !ready || !s.duo;
     btn.duo.querySelector('small').textContent = s.duo || !ready ? '2 Bildschirme, 2 Controller' : 'Zusatzdatei fehlt noch';
     $('retry').classList.toggle('hidden', !(s.phase === 'busy' || s.phase === 'error'));
@@ -81,7 +123,7 @@
     $('lan').innerHTML = ready && s.lan && s.lan.length ? 'Freunde im selben WLAN öffnen: <b>' + s.lan[0] + '</b>' : '';
     $('old').classList.toggle('hidden', !s.oldSave);
     $('ver').textContent = 'App ' + s.appVersion + (s.version ? ' · Spiel ' + s.version : '');
-    if (ready && !document.activeElement.matches('button:not(:disabled)')) btn.solo.focus();
+    if (ready && !$('btns').classList.contains('hidden') && !document.activeElement.matches('button:not(:disabled)')) btn.solo.focus();
   });
 
   // Controller: Steuerkreuz/Stick waehlt, A drueckt
@@ -89,7 +131,7 @@
   function pad() {
     const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
     if (p && document.hasFocus()) {
-      const list = [...document.querySelectorAll('button')].filter((b) => !b.disabled && !b.classList.contains('hidden'));
+      const list = [...document.querySelectorAll('button')].filter((b) => !b.disabled && b.offsetParent !== null);
       const i = list.indexOf(document.activeElement);
       const y = p.axes[1] || 0, x = p.axes[0] || 0;
       const down = (p.buttons[13] && p.buttons[13].pressed) || y > 0.6 || (p.buttons[15] && p.buttons[15].pressed) || x > 0.6;
