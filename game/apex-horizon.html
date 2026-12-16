@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.108 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.109 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -21289,6 +21289,319 @@ function p217CarLook(off, dt) {
   s.textContent = 'body.aiming canvas, body.p217look canvas { cursor: none !important; }';
   document.head.appendChild(s);
 }
+
+// ---------------------------------------------------------------------------
+// p219: Innenraum der Autos realistischer (Version 1.0.109)
+//  - alle Kisten des p181-Innenraums bekommen runde Kanten (gepolsterte Sitze, weiche Konsole)
+//  - Materialien per Shader: Leder mit Narbung, Steppung in den Sitzmitten, Soft-Touch-Kunststoff, Teppich,
+//    gebuersteter Alu-Zierstreifen, Klavierlack, Carbon (Sportwagen); Licht von aussen wirft Schatten in die Kabine
+//  - neue Teile: Luftduesen, Zierleiste, Ambiente-Licht (leuchtet nachts), grosses Mitteldisplay mit Karte und Uhr,
+//    Lenkrad mit drei Speichen, Airbag-Polster, Tasten (Sportwagen: Schaltwippen, rote Markierung), Startknopf,
+//    Pedale, Fussmatten, Mittelarmlehne, Becherhalter, Gurtschloesser, Kopfstuetzen-Stangen, Himmel, Sonnenblenden,
+//    Innenspiegel, Leselicht
+//  - nachts leuchten Ambiente-Licht und Anzeigen; ein schwacher Fuelllicht-Anteil haelt die Kabine sichtbar
+//  - aus: __apexDebug.P219.off = true vor dem ersten Einsteigen (oder Seite neu laden)
+// ---------------------------------------------------------------------------
+const P219 = { off: false, err: null, n: 0, dT: 0, rec: null, T: null, mat: null, U: { p219B: { value: 1 }, p219Fill: { value: 0 }, p219Amb: { value: new THREE.Color(0, 0, 0) } }, amb: {}, disp: null };
+// Ambiente-Farbe je Auto (Fantasiewerte)
+const P219_AMB = { hc01: '#ff3a28', gt: '#ff4a20', nox: '#3aa0ff', cruiser: '#ffb060', oldtimer: '#ffaa55', pickup: '#6fc8ff' };
+// Materialart je Punkt: 0 Kunststoff, 1 Leder, 2 Metall gebuerstet, 3 Klavierlack, 4 Leder gesteppt, 5 Teppich/Stoff, 6 Carbon, 7 Gummi
+function p219Type(col, h) {
+  const r = P219.rec; if (!r) return 0;
+  if (col === r.cs || col === r.ca) return 1;
+  if (col === r.ct) return h <= 0.045 ? 5 : 0;
+  if (col === '#bfc3c6') return 2;
+  if (col === '#0a0a0b') return 3;
+  return 0;
+}
+// gerundeter Quader (Mitte, Masse, Farbe, Drehung um x/y); Ergebnis als Dreiecke in P/N/C (+ Materialart in T)
+const _p219q = new THREE.Quaternion(), _p219e = new THREE.Euler(), _p219v = new THREE.Vector3(), _p219n = new THREE.Vector3();
+function p219RBox(P, N, C, cx, cy, cz, w, h, d, col, rx, ry, type, rad, T) {
+  const c = typeof col === 'string' ? srgb(col) : col, q = _p219q.setFromEuler(_p219e.set(rx || 0, ry || 0, 0, 'YXZ'));
+  const hs = [w / 2, h / 2, d / 2], r = Math.max(0.002, Math.min(rad === undefined ? 0.03 : rad, Math.min(w, h, d) * 0.45));
+  if (type === undefined) type = p219Type(col, h);
+  const TT = T || P219.T;
+  // Gitter je Achse: Kante, drei Punkte im Bogen, Innenbereich
+  const ax = (k) => { const a = hs[k], i = a - r; return [-a, -i - r * 0.62, -i - r * 0.2, -i, i, i + r * 0.2, i + r * 0.62, a]; };
+  const G = [ax(0), ax(1), ax(2)];
+  const F = [[0, 1, 2, 1], [0, 1, 2, -1], [1, 2, 0, 1], [1, 2, 0, -1], [2, 0, 1, 1], [2, 0, 1, -1]];   // Normalenachse, u-Achse, v-Achse, Vorzeichen
+  const pt = (o, ni) => { const p = [0, 0, 0]; p[0] = o[0]; p[1] = o[1]; p[2] = o[2];
+    const inn = [Math.max(-hs[0] + r, Math.min(hs[0] - r, p[0])), Math.max(-hs[1] + r, Math.min(hs[1] - r, p[1])), Math.max(-hs[2] + r, Math.min(hs[2] - r, p[2]))];
+    _p219n.set(p[0] - inn[0], p[1] - inn[1], p[2] - inn[2]); if (_p219n.lengthSq() < 1e-12) _p219n.set(ni[0], ni[1], ni[2]); _p219n.normalize();
+    _p219v.set(inn[0] + _p219n.x * r, inn[1] + _p219n.y * r, inn[2] + _p219n.z * r).applyQuaternion(q); _p219n.applyQuaternion(q);
+    return [_p219v.x + cx, _p219v.y + cy, _p219v.z + cz, _p219n.x, _p219n.y, _p219n.z]; };
+  for (const [a, u, v, s] of F) {
+    const gu = G[u], gv = G[v], ni = [0, 0, 0]; ni[a] = s; const rows = [];
+    for (let j = 0; j < gv.length; j++) { const row = []; for (let i = 0; i < gu.length; i++) { const o = [0, 0, 0]; o[a] = s * hs[a]; o[u] = gu[i]; o[v] = gv[j]; row.push(pt(o, ni)); } rows.push(row); }
+    for (let j = 0; j < gv.length - 1; j++) for (let i = 0; i < gu.length - 1; i++) {
+      const A = rows[j][i], B = rows[j][i + 1], Cc = rows[j + 1][i + 1], D = rows[j + 1][i];
+      // Wicklung so, dass die Flaeche nach aussen zeigt
+      const quad = s > 0 ? [A, B, Cc, A, Cc, D] : [A, Cc, B, A, D, Cc];
+      for (const X of quad) { P.push(X[0], X[1], X[2]); N.push(X[3], X[4], X[5]); C.push(c.r, c.g, c.b); if (TT) TT.push(type); }
+    }
+  }
+}
+// Zylinder/Torus/Scheibe als Dreiecke in dieselben Listen
+function p219Geo(P, N, C, T, geo, mtx, col, type) {
+  const g = geo.index ? geo.toNonIndexed() : geo; g.applyMatrix4(mtx); const p = g.attributes.position, n = g.attributes.normal, c = typeof col === 'string' ? srgb(col) : col;
+  for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); N.push(n.getX(i), n.getY(i), n.getZ(i)); C.push(c.r, c.g, c.b); T.push(type); }
+  geo.dispose(); if (g !== geo) g.dispose();
+}
+const _p219m = new THREE.Matrix4();
+function p219M(x, y, z, rx, ry, rz) { return _p219m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0, 'YXZ')), new THREE.Vector3(1, 1, 1)); }
+// ---- Material: ein Programm fuer alle Innenraum-Teile ----
+function p219Mat() {
+  if (P219.mat) return P219.mat;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.0, envMapIntensity: 0.6 });
+  // nach den durchsichtigen Boden-Lichtflecken der Strassenlaternen zeichnen (die schreiben keine Tiefe und schienen sonst durch den Kabinenboden)
+  m.transparent = true; m.opacity = 1; m.depthWrite = true;
+  m.extensions = { derivatives: true };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, P219.U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float p219t;\nvarying float vP219t;\nvarying vec3 vP219p;\nvarying vec3 vP219n;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP219t = p219t; vP219p = position; vP219n = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float p219Fill; uniform float p219B; uniform vec3 p219Amb;
+varying float vP219t; varying vec3 vP219p; varying vec3 vP219n;
+float p219h(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float p219vn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(p219h(i), p219h(i + vec3(1,0,0)), f.x), mix(p219h(i + vec3(0,1,0)), p219h(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(p219h(i + vec3(0,0,1)), p219h(i + vec3(1,0,1)), f.x), mix(p219h(i + vec3(0,1,1)), p219h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float p219cell(vec3 p) { vec3 i = floor(p), f = fract(p); float d = 1.0;   // Leder-Narbung (Zellen)
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) { vec3 o = vec3(float(x), float(y), float(z)); vec3 q = o + vec3(p219h(i + o), p219h(i + o + 17.0), p219h(i + o + 31.0)) - f; d = min(d, dot(q, q)); }
+  return sqrt(d); }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  int p219k = int(vP219t + 0.5);
+  float p219H = 0.0, p219S = 0.0, p219tiny = 0.0;
+  vec3 p219P = vP219p;
+  vec3 p219an = abs(normalize(vP219n));
+  if (p219k == 1 || p219k == 4) { p219H = p219cell(p219P * 380.0) * 0.7 + p219vn(p219P * 1100.0) * 0.3; p219S = 0.00025;
+    roughnessFactor = 0.5 + 0.18 * p219H; }
+  if (p219k == 4) { // Steppung: quer laufende Naehte alle 6 cm, Polster dazwischen gewoelbt
+    float ax = p219an.y > 0.7 ? p219P.z : p219P.y; float s = fract(ax / 0.06); float bulge = sin(s * 3.14159);
+    p219H = p219H * 0.08 + bulge * 1.0; p219S = 0.006; roughnessFactor = 0.5 + 0.2 * (1.0 - bulge); }
+  if (p219k == 0) { p219H = p219vn(p219P * 420.0); p219S = 0.00012; roughnessFactor = 0.72 + 0.1 * p219H; }
+  if (p219k == 5) { p219H = p219vn(p219P * 1200.0); p219S = 0.0005; roughnessFactor = 1.0; }
+  if (p219k == 7) { p219H = step(0.5, fract(p219P.z * 40.0)); p219S = 0.0015; roughnessFactor = 0.9; }
+  if (p219k == 2) { p219H = p219vn(vec3(p219P.x * 2.0, p219P.y * 2400.0, p219P.z * 2400.0)); p219S = 0.0002; roughnessFactor = 0.28 + 0.1 * p219H; }
+  if (p219k == 3) { roughnessFactor = 0.08; }
+  if (p219k == 6) { vec2 w = (p219an.x > 0.6 ? p219P.zy : (p219an.y > 0.6 ? p219P.xz : p219P.xy)) * 220.0; float ch = mod(floor(w.x) + floor(w.y), 2.0);
+    float sl = ch > 0.5 ? fract(w.x) : fract(w.y); p219H = sin(sl * 3.14159); p219S = 0.0006; roughnessFactor = 0.12; diffuseColor.rgb *= 0.75 + 0.5 * ch; }`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+  if (p219k == 2) metalnessFactor = 0.95;
+  if (p219k == 6) metalnessFactor = 0.1;`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  { // Relief aus der Hoehe (Bump), blendet mit der Entfernung aus
+    float fw = length(fwidth(vP219p)) * 600.0; float k = p219S * clamp(1.6 - fw, 0.0, 1.0) * 900.0 * p219B;
+    if (k > 0.0) { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float dhx = dFdx(p219H), dhy = dFdy(p219H);
+      vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
+      vec3 grad = sign(det) * (dhx * r1 + dhy * r2) * k * 0.0025; normal = normalize(abs(det) * normal - grad); } }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += diffuseColor.rgb * p219Fill + p219Amb * 0.02 * diffuseColor.rgb * 6.0;`);
+  };
+  m.customProgramCacheKey = () => 'p219in';
+  P219.mat = m; return m;
+}
+// leuchtende Teile (Ambiente-Streifen, Knopf): ein Material je Auto, Farbe wird pro Bild gesetzt
+function p219Glow(id) { if (!P219.amb[id]) P219.amb[id] = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false, fog: false }); return P219.amb[id]; }
+// ---- Mitteldisplay: Karte (Ausschnitt der Minikarte), Uhr, Tempo ----
+function p219Display() {
+  if (P219.disp) return P219.disp;
+  const cv = document.createElement('canvas'); cv.width = 320; cv.height = 192; const tex = new THREE.CanvasTexture(cv); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
+  P219.disp = { cv, g: cv.getContext('2d'), tex, t: 0 }; return P219.disp;
+}
+function p219DrawDisplay() {
+  const D = p219Display(), g = D.g, W = 320, H = 192;
+  g.fillStyle = '#05080c'; g.fillRect(0, 0, W, H);
+  // Karte: Minikarte der Stadt, gedreht mit dem Auto
+  try { if (typeof MM !== 'undefined' && MM.img && typeof body !== 'undefined') {
+    g.save(); g.beginPath(); g.rect(6, 6, 200, H - 12); g.clip(); g.translate(106, 124);
+    g.rotate(-Math.PI / 2 - Math.atan2(Math.cos(st.yaw), Math.sin(st.yaw))); const k = 95 / 70 / MM.s; g.scale(k, k);
+    g.translate(-(st.x - MM.x0) * MM.s, -(st.z - MM.z0) * MM.s); g.imageSmoothingEnabled = true; g.drawImage(MM.img, 0, 0);
+    try { if (typeof drawRoute === 'function') drawRoute(g, 3.4 * MM.s, 9 * MM.s); } catch (e) {}
+    g.restore();
+    g.fillStyle = 'rgba(5,8,12,0.25)'; g.fillRect(6, 6, 200, H - 12);
+    g.fillStyle = '#4fc3ff'; g.beginPath(); g.moveTo(106, 112); g.lineTo(98, 132); g.lineTo(106, 127); g.lineTo(114, 132); g.closePath(); g.fill();
+  } else { g.fillStyle = '#0d1a26'; g.fillRect(6, 6, 200, H - 12); } } catch (e) { g.fillStyle = '#0d1a26'; g.fillRect(6, 6, 200, H - 12); }
+  g.strokeStyle = 'rgba(120,170,220,0.35)'; g.lineWidth = 1; g.strokeRect(6.5, 6.5, 199, H - 13);
+  // rechte Spalte: Uhr, Tempo, Gang
+  let hh = 12, mm = 0; try { const c = (DN.c % (DN.DAY + DN.NIGHT)) / (DN.DAY + DN.NIGHT); const t = (6 + c * 24) % 24; hh = Math.floor(t); mm = Math.floor((t - hh) * 60); } catch (e) {}
+  g.fillStyle = '#e8f2ff'; g.font = 'bold 34px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'), 216, 48);
+  const kmh = Math.round(Math.abs((typeof st !== 'undefined' && st.vLong) || 0) * 3.6);
+  g.fillStyle = '#8fb3d6'; g.font = '14px system-ui, sans-serif'; g.fillText('km/h', 216, 74);
+  g.fillStyle = '#ffffff'; g.font = 'bold 40px system-ui, sans-serif'; g.fillText(String(kmh), 216, 116);
+  g.fillStyle = '#8fb3d6'; g.font = '13px system-ui, sans-serif'; g.fillText('APEX DRIVE', 216, 148);
+  g.fillStyle = '#4fc3ff'; g.fillRect(216, 158, 90 * Math.min(1, kmh / 250), 4); g.fillStyle = 'rgba(79,195,255,0.2)'; g.fillRect(216, 158, 90, 4);
+  D.tex.needsUpdate = true;
+}
+// ---- Aufnahme der p181-Kisten (um Masse wie Armaturenhoehe abzulesen) ----
+function p219Upgrade(v, id, I, calls) {
+  const info = CAR_INFO[id] || {}, sport = !!info.sport, col = P181_COL[id] || P181_COL.pickup, [cs, ca, cd, ct] = col;
+  const hood = calls.find(c => c[9] === '#0c0c0d'), dashTop = hood ? hood[4] - 0.03 : I.yc + 0.3, dashZ0 = I.zs + 0.62;
+  const yc = I.yc, zs = I.zs, yf = I.yf, hw = I.hw, eye = info.eyeY || 1.0;
+  // Kabinenmasse aus der Karosserie: Dach in der Mitte, Frontscheibe
+  let roof = 0, gl = [];
+  v.shell.traverse(o => { if (!o.isMesh || o.userData.p173) return; const isG = /glas/i.test(o.material.name || '');
+    p173Tris(o, v.shell, (t, a, b, c, A, B, Cc) => { for (const Q of [A, B, Cc]) { if (Math.abs(Q.x) < 0.25 && Math.abs(Q.z - zs) < 0.35) roof = Math.max(roof, Q.y); if (isG && Math.abs(Q.x) < 0.2 && Q.z > zs + 0.2) gl.push([Q.y, Q.z]); } }); });
+  if (!roof) roof = yc + 0.9;
+  const glassZ = (y) => { let best = null; for (const [gy, gz] of gl) if (Math.abs(gy - y) < 0.06 && (best === null || gz < best)) best = gz; return best; };
+  // ---- Kabine (bleibt auch beim Golden Predator im Cockpit) ----
+  const A = { P: [], N: [], C: [], T: [] }, B = { P: [], N: [], C: [], T: [] };
+  const room = (y0, y1, z0, z1) => I.room(y0, y1, z0, z1);
+  const rb = (L, cx, cy, cz, w, h, d, cl, rx, ry, type, rad) => { const r = room(cy - h / 2, cy + h / 2, cz - d / 2, cz + d / 2) - 0.07; if (r < 8) w = Math.min(w, 2 * (r - Math.abs(cx))); if (w > 0.01) p219RBox(L.P, L.N, L.C, cx, cy, cz, w, h, d, cl, rx, ry, type, rad, L.T); };
+  const rot = (rx, y, z) => [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];   // Drehung um x (wie Euler x)
+  const seatIn = srgb(cs).multiplyScalar(1.08);
+  for (const sx of [DRIVER_X, -DRIVER_X]) {
+    const sw = Math.min(0.5, hw - 0.08 - Math.abs(sx) + 0.25) || 0.46;
+    // gesteppte Sitzmitte (Kissen + Lehne)
+    rb(A, sx, yc - 0.005, zs + 0.04, sw * 0.52, 0.025, 0.38, seatIn, 0, 0, 4, 0.01);
+    const [oy, oz] = rot(-0.22, 0.0, 0.066); rb(A, sx, yc + 0.27 + oy, zs - 0.27 + oz, sw * 0.5, 0.48, 0.02, seatIn, -0.22, 0, 4, 0.008);
+    // Kopfstuetzen-Stangen
+    const hy = Math.min(yc + 0.66, roof - 0.14);
+    for (const b of [-1, 1]) rb(A, sx + b * 0.06, hy - 0.1, zs - 0.37, 0.012, 0.1, 0.012, '#9a9ea3', 0, 0, 2, 0.005);
+    // Gurtschloss zur Mitte hin
+    const bx = sx - Math.sign(sx) * (sw / 2 + 0.03);
+    rb(A, bx, yc + 0.02, zs - 0.12, 0.03, 0.12, 0.03, '#111113', 0.3, 0, 7, 0.01); rb(A, bx, yc + 0.09, zs - 0.10, 0.032, 0.04, 0.034, '#18181a', 0.3, 0, 3, 0.008);
+    rb(A, bx, yc + 0.105, zs - 0.09, 0.016, 0.008, 0.012, '#b3121a', 0.3, 0, 0, 0.003);
+    // Fussmatte
+    rb(A, sx, yf + 0.006, dashZ0 + 0.05, 0.42, 0.012, 0.5, '#0f0f10', 0, 0, 5, 0.01);
+    rb(A, sx, yf + 0.014, dashZ0 + 0.05, 0.36, 0.004, 0.42, '#151516', 0, 0, 7, 0.002);
+  }
+  // Mittelarmlehne; Becherhalter, Zierleisten und Waehlhebel gehoeren zur Konsole (Liste B)
+  rb(A, 0, yc + 0.135, zs - 0.08, 0.17, 0.06, 0.32, cs, 0, 0, 1, 0.025);
+  { const A = B;
+  rb(A, 0, yc + 0.122, zs + 0.13, 0.15, 0.006, 0.16, '#060607', 0, 0, 3, 0.003);
+  const cupM = new THREE.Matrix4();
+  for (const zc of [zs + 0.1, zs + 0.17]) { cupM.copy(p219M(0, yc + 0.124, zc)); p219Geo(A.P, A.N, A.C, A.T, new THREE.CylinderGeometry(0.032, 0.03, 0.006, 18), cupM, '#020203', 7);
+    cupM.copy(p219M(0, yc + 0.1245, zc)); p219Geo(A.P, A.N, A.C, A.T, new THREE.TorusGeometry(0.033, 0.0035, 6, 20), cupM.multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), '#8e9297', 2); }
+  for (const b of [-1, 1]) rb(A, b * 0.1, yc + 0.11, zs + 0.25, 0.012, 0.012, 0.86, sport ? '#1a1a1c' : '#a7abb0', 0, 0, sport ? 6 : 2, 0.005);
+  // Schalthebel: Lederbalg + Wahlhebel
+  rb(A, 0, yc + 0.125, zs + 0.38, 0.12, 0.012, 0.12, '#0c0c0d', 0, 0, 3, 0.006);
+  rb(A, 0, yc + 0.17, zs + 0.37, 0.05, 0.1, 0.05, cs, -0.3, 0, 1, 0.02);
+  rb(A, 0, yc + 0.235, zs + 0.355, 0.045, 0.05, 0.075, '#1a1a1c', -0.15, 0, 1, 0.02);
+  rb(A, 0, yc + 0.262, zs + 0.35, 0.03, 0.006, 0.04, '#bfc3c6', -0.15, 0, 2, 0.003);
+  }
+  // Pedale (Fahrerseite, Automatik): Gas rechts (zur Mitte), Bremse links; Fussstuetze
+  const pz = Math.min(I.dashZ1 - 0.08, dashZ0 + 0.48);
+  for (const [px, pw, ph] of [[DRIVER_X - 0.11, 0.06, 0.18], [DRIVER_X + 0.02, 0.1, 0.07]]) {
+    rb(A, px, yf + 0.04 + ph / 2, pz, pw, ph, 0.015, '#2a2b2e', 0.5, 0, 2, 0.006);
+    rb(A, px, yf + 0.04 + ph / 2, pz - 0.009, pw * 0.85, ph * 0.85, 0.006, '#0c0c0d', 0.5, 0, 7, 0.003);
+  }
+  rb(A, DRIVER_X + 0.17, yf + 0.08, pz + 0.01, 0.07, 0.14, 0.015, '#3a3b3e', 0.7, 0, 2, 0.005);
+  // Himmel, Sonnenblenden, Innenspiegel, Leselicht
+  const hy0 = roof - 0.055, gzTop = glassZ(hy0 - 0.04);
+  const fz = Math.max(zs + 0.35, Math.min(gzTop !== null ? gzTop - 0.04 : zs + 0.7, zs + 0.9)), bz = I.rwz + 0.25;
+  if (hy0 > eye + 0.02) {
+    rb(A, 0, hy0, (fz + bz) / 2, hw * 1.7, 0.03, fz - bz, '#56544f', 0, 0, 5, 0.03);
+    for (const sx of [DRIVER_X, -DRIVER_X]) rb(A, sx, hy0 - 0.03, fz - 0.14, 0.34, 0.02, 0.17, '#4a4844', -0.08, 0, 5, 0.012);
+    rb(A, 0, hy0 - 0.02, fz - 0.2, 0.2, 0.025, 0.08, '#1a1a1c', 0, 0, 3, 0.012);
+    rb(A, 0, hy0 - 0.06, fz - 0.1, 0.018, 0.07, 0.018, '#1a1a1c', 0, 0, 0, 0.006);
+    rb(A, 0, hy0 - 0.11, fz - 0.1, 0.24, 0.06, 0.02, '#141416', 0.1, 0, 3, 0.012);
+  }
+  // ---- Armaturen-Bereich (beim Golden Predator im Cockpit aus: dort steht Jonas' Armaturenbrett) ----
+  const fy = (I.yc + 0.08 + dashTop) / 2, fzd = dashZ0 + 0.045;
+  rb(B, 0, yc + 0.135, fzd - 0.004, hw * 2 - 0.16, 0.03, 0.012, sport ? '#1b1b1d' : '#9a9da2', 0, 0, sport ? 6 : 2, 0.005);
+  // Luftduesen: Rahmen (Metall), dunkles Gitter mit Lamellen
+  const vents = [[hw - 0.14, 0.12], [-(hw - 0.14), 0.12], [0.075, 0.1], [-0.075, 0.1]];
+  for (const [vx, vw] of vents) { if (Math.abs(vx) > hw - 0.07) continue; const vy = fy + 0.045;
+    rb(B, vx, vy, fzd - 0.006, vw, 0.06, 0.012, '#8d9095', 0, 0, 2, 0.008);
+    rb(B, vx, vy, fzd - 0.012, vw - 0.014, 0.046, 0.006, '#050506', 0, 0, 0, 0.003);
+    for (let k = -1; k <= 1; k++) rb(B, vx, vy + k * 0.013, fzd - 0.016, vw - 0.02, 0.004, 0.01, '#2a2b2e', 0.25, 0, 3, 0.0015); }
+  // Startknopf + Warnblinker
+  rb(B, DRIVER_X - 0.24, fy - 0.03, fzd - 0.006, 0.04, 0.04, 0.012, '#141416', 0, 0, 3, 0.008);
+  rb(B, 0, fy - 0.075, fzd - 0.006, 0.028, 0.018, 0.01, '#141416', 0, 0, 3, 0.004);
+  // Rahmen um das Mitteldisplay
+  const dW = Math.min(0.29, hw * 0.55), dH = 0.165, dY = dashTop + 0.02, dZ = dashZ0 + 0.02;
+  rb(B, 0, dY, dZ + 0.006, dW + 0.02, dH + 0.02, 0.016, '#08080a', 0.12, 0, 3, 0.008);
+  // Instrumententraeger mit Zierrahmen
+  rb(B, DRIVER_X, dashTop + 0.03, dashZ0 + 0.11, 0.4, 0.012, 0.22, '#0a0a0b', 0, 0, 3, 0.006);
+  // ---- Lenkrad: Kranz (Leder), drei Speichen, Airbag-Polster, Tasten ----
+  const W = { P: [], N: [], C: [], T: [] }, rimR = 0.175;
+  { const tor = new THREE.TorusGeometry(rimR, 0.021, 10, 48); p219Geo(W.P, W.N, W.C, W.T, tor, new THREE.Matrix4(), cs === '#b8a88a' ? '#3a2e24' : '#111112', 1); }
+  for (const a of [0, Math.PI, -Math.PI / 2]) { const L = a === -Math.PI / 2 ? 0.11 : 0.13, cx = Math.cos(a) * (rimR - L / 2 - 0.005), cy = Math.sin(a) * (rimR - L / 2 - 0.005);
+    p219RBox(W.P, W.N, W.C, cx, cy - 0.01, 0.004, a === -Math.PI / 2 ? 0.05 : L, a === -Math.PI / 2 ? L : 0.045, 0.022, sport ? '#1a1a1c' : '#2a2b2e', 0, 0, a === -Math.PI / 2 ? 2 : 3, 0.01, W.T);
+    if (a !== -Math.PI / 2) for (let k = 0; k < 3; k++) p219RBox(W.P, W.N, W.C, cx + (k - 1) * 0.022 * Math.sign(cx || 1) * 0.6, cy - 0.01 + (k === 1 ? 0.012 : -0.004), 0.016, 0.012, 0.01, 0.006, '#3d3f44', 0, 0, 3, 0.003, W.T); }
+  p219RBox(W.P, W.N, W.C, 0, -0.012, 0.006, 0.115, 0.085, 0.05, '#141416', 0, 0, 1, 0.025, W.T);
+  p219Geo(W.P, W.N, W.C, W.T, new THREE.CylinderGeometry(0.012, 0.012, 0.004, 20), p219M(0, -0.005, 0.032, Math.PI / 2, 0, 0), '#c8ccd0', 2);
+  if (sport) { p219RBox(W.P, W.N, W.C, 0, rimR, 0, 0.018, 0.046, 0.046, '#d01a10', 0, 0, 1, 0.01, W.T);
+    for (const b of [-1, 1]) p219RBox(W.P, W.N, W.C, b * 0.115, 0.02, -0.04, 0.06, 0.11, 0.008, '#b8bcc0', 0, 0, 2, 0.004, W.T); }
+  // ---- Meshes bauen ----
+  const mat = p219Mat(), mk = (L) => { if (!L.P.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(L.P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(L.N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(L.C, 3)); g.setAttribute('p219t', new THREE.Float32BufferAttribute(L.T, 1)); g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.renderOrder = 2; m.userData.p219 = true; return m; };
+  const mA = mk(A), mB = mk(B); if (mA) I.grp.add(mA); if (mB) I.grp.add(mB);
+  // neues Lenkrad in die vorhandene Lenkrad-Gruppe (dreht weiter ueber p181Tick)
+  const u = I.grp.userData, mW = mk(W);
+  if (mW && u.wh) { for (const ch of [...u.wh.children]) u.wh.remove(ch); u.wh.add(mW); }
+  // Ambiente-Licht: Streifen unter der Zierleiste, an der Konsole und im Fussraum
+  const glow = p219Glow(id), gl2 = new THREE.Group(); gl2.userData.p219 = true;
+  const strip = (x, y, z, w, h, d) => { const r = room(y - h / 2, y + h / 2, z - d / 2, z + d / 2) - 0.07; if (r < 8) w = Math.min(w, 2 * (r - Math.abs(x))); if (w <= 0.01) return; const s = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), glow); s.position.set(x, y, z); gl2.add(s); };
+  strip(0, yc + 0.116, fzd - 0.008, hw * 2 - 0.2, 0.004, 0.004);
+  for (const b of [-1, 1]) strip(b * 0.104, yc + 0.095, zs + 0.25, 0.003, 0.003, 0.8);
+  strip(0, yc + 0.06, fzd + 0.0, hw * 2 - 0.3, 0.003, 0.003);
+  const btn = new THREE.Mesh(new THREE.CircleGeometry(0.013, 18), glow); btn.position.set(DRIVER_X - 0.24, fy - 0.03, fzd - 0.0135); btn.rotation.y = Math.PI; gl2.add(btn);
+  const dome = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.03), glow); dome.position.set(0, hy0 - 0.0335, fz - 0.2); dome.rotation.x = Math.PI / 2; if (hy0 > eye + 0.02) gl2.add(dome);
+  I.grp.add(gl2);
+  // Mitteldisplay: groesser, mit Karte; vorhandenes scr wird ersetzt
+  if (u.scr) { const D = p219Display(); u.scr.geometry.dispose(); u.scr.geometry = new THREE.PlaneGeometry(dW, dH); u.scr.material = new THREE.MeshBasicMaterial({ map: D.tex, toneMapped: false, color: 0x0d1116 });
+    u.scr.position.set(0, dY, dZ - 0.0035); u.scr.rotation.set(0.12, Math.PI, 0); }
+  const iDash = calls.findIndex(c => c[9] === cd), nSeat = iDash > 0 ? iDash * 1764 : -1;
+  I.p219 = { nSeat, cab: mA, dash: mB, glow: gl2, glowMat: glow, amb: srgb(P219_AMB[id] || (sport ? '#ff3a28' : '#3aa0ff')) };
+  P219.n++;
+  // Programm einmal vorab uebersetzen (kein Ruckeln beim ersten Bild im Cockpit)
+  try { renderer.compile(I.grp, camera); } catch (e) {}
+}
+// p181-Innenraum erweitern: waehrend des Aufbaus runde Kisten, danach Extras
+{
+  const B0 = p181BuildInterior;
+  p181BuildInterior = function (id) {
+    const v = CARS[id]; if (P219.off || !v || v.p181in !== undefined || (CAR_INFO[id] && CAR_INFO[id].bike)) return B0(id);
+    const col = P181_COL[id] || P181_COL.pickup, calls = [], T = [];
+    P219.rec = { cs: col[0], ca: col[1], cd: col[2], ct: col[3] }; P219.T = T;
+    const box0 = p181Box; let I = null;
+    p181Box = function (P, N, C, cx, cy, cz, w, h, d, cl, rx, ry) { calls.push([P, N, C, cx, cy, cz, w, h, d, cl, rx, ry]); p219RBox(P, N, C, cx, cy, cz, w, h, d, cl, rx, ry, undefined, Math.min(0.035, Math.max(0.006, Math.min(w, h, d) * 0.35))); };
+    try { I = B0(id); } finally { p181Box = box0; P219.T = null; }
+    if (!I) { P219.rec = null; return I; }
+    try {
+      const m0 = I.grp.children[0];
+      if (m0 && m0.isMesh && m0.geometry.attributes.position.count === T.length) {
+        m0.geometry.setAttribute('p219t', new THREE.Float32BufferAttribute(T, 1)); m0.material = p219Mat(); m0.receiveShadow = true; m0.renderOrder = 2;
+      }
+      p219Upgrade(v, id, I, calls);
+    } catch (e) { P219.err = String(e && e.stack || e); console.error('p219 Innenraum', e); }
+    P219.rec = null; return I;
+  };
+}
+// Ablauf: nach p181Tick (Display, Ambiente, Golden Predator)
+{
+  const T0 = p181Tick;
+  p181Tick = function (dt) {
+    T0(dt);
+    try {
+      if (P219.off) return; const v = CARS[curCar]; if (!v || !v.p181in || !v.p181in.p219 || mapId !== 'city') return;
+      const I = v.p181in, X = I.p219, u = I.grp.userData, on = isRunning() && !onFoot, cock = camMode === 'cockpit' && !onFoot;
+      const night = DN.init ? DN.night : 0;
+      // Ambiente-Licht: tagsueber schwach, nachts kraeftig; aus wenn der Motor aus ist
+      const k = on ? 0.35 + 1.3 * night : 0.0; X.glowMat.color.copy(X.amb).multiplyScalar(k);
+      P219.U.p219Fill.value = on ? 0.09 * night : 0.0; P219.U.p219Amb.value.copy(X.amb).multiplyScalar(on ? night : 0);
+      // Display
+      if (u.scr) { u.scr.material.color.set(on ? 0xffffff : 0x0d1116); u.scr.visible = on || cock; if (on && I.grp.visible && (P219.dT -= dt) <= 0) { P219.dT = cock ? 0.2 : 0.6; p219DrawDisplay(); } }
+    } catch (e) { P219.err = String(e && e.stack || e); }
+  };
+}
+// Golden Predator: Jonas' Armaturenbrett im Cockpit (p183, laeuft nach p181Tick) - danach eigene Teile abstimmen
+{
+  const N0 = ncTick;
+  ncTick = function (dt) {
+    N0(dt);
+    try {
+      if (P219.off || curCar !== 'nc_golden' || mapId !== 'city') return; const v = CARS[curCar]; if (!v || !v.p181in || !v.p181in.p219) return;
+      const I = v.p181in, X = I.p219, u = I.grp.userData, cock = camMode === 'cockpit' && !onFoot;
+      if (curCar === 'nc_golden' && typeof NC !== 'undefined' && NC.cab && NC.cab.ready) { if (X.dash) X.dash.visible = !cock; X.glow.visible = !cock; if (u.scr) u.scr.visible = false;
+        // im Cockpit blendet p183 den ganzen Kisten-Innenraum aus (wegen des Armaturenbretts); die Sitze sollen bleiben
+        const m0 = I.grp.children[0]; if (m0 && m0.isMesh && X.nSeat > 0) { if (cock) { m0.visible = true; m0.geometry.setDrawRange(0, X.nSeat); } else m0.geometry.setDrawRange(0, Infinity); } }
+    } catch (e) { P219.err = String(e && e.stack || e); }
+  };
+}
+if (window.__apexDebug) window.__apexDebug.P219 = P219;
 
 updateCamera(0);
 drawGauge();
