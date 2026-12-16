@@ -14,6 +14,16 @@ if (location.protocol === 'http:') {
       }
     } else ipcRenderer.send('oldsave-skip');
   } catch (e) {}
+  try {   // Jonas' Ladebildschirm: Bild als Hintergrund, echter Ladebalken unten links (wo im Bild der gemalte war)
+    const img = ipcRenderer.sendSync('ld-img');
+    if (img) window.addEventListener('DOMContentLoaded', () => {
+      const st = document.createElement('style');
+      st.textContent = '#ldScr{background:#000 url(' + img + ') center/cover no-repeat !important;place-items:end start !important}'
+        + '#ldScr .ldbox{width:min(38vw,560px) !important;margin:0 0 4vh 2.6vw;text-align:left;background:rgba(5,7,10,.62);padding:14px 18px;border-radius:12px;backdrop-filter:blur(6px);box-shadow:0 6px 30px rgba(0,0,0,.45)}'
+        + '#ldScr h1,#ldScr .ldsub,#ldTip{display:none !important}#ldScr .go{justify-self:start}';
+      document.head.appendChild(st);
+    });
+  } catch (e) {}
   try {
     const ws = ipcRenderer.sendSync('join-ws');
     if (ws) webFrame.executeJavaScript('(' + function (T) {
@@ -33,6 +43,11 @@ if (location.protocol === 'http:') {
     host: () => ipcRenderer.send('host'),
     join: (code) => ipcRenderer.invoke('join', code),
     copy: (t) => ipcRenderer.send('copy', t),
+    frName: (n) => ipcRenderer.send('fr-name', n),
+    frAdd: (n, c) => ipcRenderer.invoke('fr-add', n, c),
+    frDel: (c) => ipcRenderer.send('fr-del', c),
+    frInvite: (c) => ipcRenderer.invoke('fr-invite', c),
+    invDel: (c) => ipcRenderer.send('inv-del', c),
     retry: () => ipcRenderer.send('retry'),
     quit: () => ipcRenderer.send('quit'),
   });

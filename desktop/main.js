@@ -3,7 +3,7 @@
 // - zeigt das Spiel im eigenen Vollbild-Fenster, ohne Browser
 // - holt neue Spielversionen automatisch (updater.js) und uebernimmt den alten Spielstand (oldsave.js)
 'use strict';
-const { app, BrowserWindow, ipcMain, screen, utilityProcess, shell, Menu, net: enet, session, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, utilityProcess, shell, Menu, net: enet, session, clipboard, Notification } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), net = require('net'), http = require('http');
 const updater = require('./updater');
 
@@ -120,6 +120,7 @@ async function boot() {
   if (!(await startServer())) return;
   const m = updater.readManifest(GAME);
   setStatus({ phase: 'ready', text: '', version: m ? m.version : '', duo: fs.existsSync(path.join(GAME, 'zwei-spieler.js')), lan: lanAddrs(), oldSave: !!oldSave });
+  startFriends();
 }
 
 
@@ -140,17 +141,24 @@ function myCode() {
 const topic = (c) => 'apexhorizon-' + String(c).toLowerCase();
 async function publishLink(code, link) {
   for (let i = 0; i < 3; i++) {
-    try { const r = await enet.fetch(RELAY + topic(code), { method: 'POST', body: JSON.stringify({ link, t: Date.now() }), headers: { 'Title': 'APEX HORIZON' } }); if (r.ok) return true; } catch (e) { log('Code ablegen: ' + e.message); }
+    try { const r = await enet.fetch(RELAY + topic(code), { method: 'POST', body: JSON.stringify({ link, name: fr.name || '', online: true, t: Date.now() }), headers: { 'Title': 'APEX HORIZON' } }); if (r.ok) return true; } catch (e) { log('Code ablegen: ' + e.message); }
     await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
   }
   return false;
 }
-async function resolveCode(code) {
-  const r = await enet.fetch(RELAY + topic(code) + '/json?poll=1&since=12h');
+const okLink = (l) => /^https:\/\/[a-z0-9.-]+$/i.test(l || '') || !!(process.env.APEX_RELAY && /^http:\/\/[0-9.:]+$/.test(l || ''));
+async function lastMsg(tp, since) {   // letzte Nachricht eines Themas (JSON) oder null
+  const r = await enet.fetch(RELAY + tp + '/json?poll=1&since=' + since);
   if (!r.ok) throw new Error('HTTP ' + r.status);
-  let link = '';
-  for (const ln of (await r.text()).split('\n')) { try { const ev = JSON.parse(ln); if (ev.event === 'message') { const m = JSON.parse(ev.message); if (/^https:\/\/[a-z0-9.-]+$/i.test(m.link) || (process.env.APEX_RELAY && /^http:\/\/[0-9.:]+$/.test(m.link))) link = m.link; } } catch (e) {} }
-  return link;
+  let m = null;
+  for (const ln of (await r.text()).split('\n')) { try { const ev = JSON.parse(ln); if (ev.event === 'message') { m = JSON.parse(ev.message); m._id = ev.id; } } catch (e) {} }
+  return m;
+}
+async function resolveCode(code) {   // -> Link der offenen Welt, '' = online ohne Welt, null = unbekannt/offline
+  const m = await lastMsg(topic(code), '12h');
+  if (!m) return null;
+  if (m.online === false) return '';
+  return okLink(m.link) ? m.link : '';
 }
 async function apexAt(link) {
   try { const r = await enet.fetch(link + '/status', { headers: { 'User-Agent': 'apex-horizon-app' } }); return r.ok && /apex-horizon/.test(await r.text()); } catch (e) { return false; }
@@ -163,6 +171,7 @@ function onServerOut() {
   if (link === lastLink) return;
   lastLink = link; hostSt.link = link;
   publishLink(hostSt.code, link).then((ok) => {
+    if (ok) { const p = pendingInv; pendingInv = []; p.forEach((c) => postInvite(c)); }
     hostSt.text = ok ? 'Bereit! Freunde tippen in ihrer App BEITRETEN und diesen Code ein.' : 'Internet-Link steht, aber der Code konnte nicht gespeichert werden. Bitte nochmal FREUNDE EINLADEN tippen.';
     sendHost();
   });
@@ -190,13 +199,73 @@ async function joinCode(code) {
   code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) return { ok: false, text: 'Der Code hat 6 Zeichen.' };
   let link = '';
+  if (code === myCode()) return { ok: false, text: 'Das ist dein eigener Code.' };
   try { link = await resolveCode(code); } catch (e) { return { ok: false, text: 'Keine Internetverbindung (' + e.message + ').' }; }
-  if (!link) return { ok: false, text: 'Diesen Code gibt es nicht. Ist dein Freund im Menue auf FREUNDE EINLADEN gegangen?' };
+  if (link === null) return { ok: false, text: 'Diesen Code gibt es nicht. Ist dein Freund im Menue auf FREUNDE EINLADEN gegangen?' };
+  if (!link) return { ok: false, text: 'Dein Freund hat gerade keine Welt offen. Er muss im Menue auf FREUNDE EINLADEN tippen.' };
   if (!(await apexAt(link))) return { ok: false, text: 'Die Welt deines Freundes ist gerade nicht erreichbar. Laeuft seine App noch?' };
   joinWs = link.replace(/^http/, 'ws') + '/ws';
   log('Beitreten: ' + code + ' -> ' + link);
   play('join');
   return { ok: true };
+}
+
+
+// ---- Freundesliste ---------------------------------------------------------------
+// Jede App hat einen festen 6-Zeichen-Code (myCode). Sie meldet alle 4 Minuten "online" (mit Link, falls eine Welt offen ist)
+// unter apexhorizon-<code>. Freunde = gespeicherte Codes mit Namen; ihr Zustand kommt aus ihrer letzten Meldung.
+// Einladungen gehen an apexhorizon-<code>-post und erscheinen als Windows-Meldung + im Startmenue.
+const FR_FILE = path.join(USER, 'freunde.json');
+let fr = { name: '', list: [] };
+try { fr = Object.assign(fr, JSON.parse(fs.readFileSync(FR_FILE, 'utf8'))); } catch (e) {}
+let frStat = {}, invites = [], inboxSince = '', pendingInv = [];
+function frSave() { try { fs.writeFileSync(FR_FILE, JSON.stringify({ name: fr.name, list: fr.list }, null, 1)); } catch (e) {} }
+function sendFriends() {
+  setStatus({ friends: { me: { name: fr.name, code: myCode() }, list: fr.list.map((f) => Object.assign({ state: 'unknown' }, f, frStat[f.code] || {})), invites: invites.slice(-3) } });
+}
+async function heartbeat(online = true) {
+  const link = online && hostSt.on && hostSt.link ? hostSt.link : '';
+  try { await enet.fetch(RELAY + topic(myCode()), { method: 'POST', body: JSON.stringify({ link, name: fr.name || '', online, t: Date.now() }) }); } catch (e) { log('online-Meldung: ' + e.message); }
+}
+async function pollFriends() {
+  await Promise.all(fr.list.map(async (f) => {
+    try {
+      const m = await lastMsg(topic(f.code), '15m');
+      frStat[f.code] = { state: !m || m.online === false || Date.now() - (m.t || 0) > 15 * 60e3 ? 'offline' : okLink(m.link) ? 'host' : 'online', theirName: m && m.name || '' };
+    } catch (e) { frStat[f.code] = { state: 'unknown' }; }
+  }));
+  sendFriends();
+}
+async function pollInbox() {
+  try {
+    const r = await enet.fetch(RELAY + topic(myCode()) + '-post/json?poll=1&since=' + (inboxSince || '2m'));
+    if (!r.ok) return;
+    for (const ln of (await r.text()).split('\n')) {
+      let ev; try { ev = JSON.parse(ln); } catch (e) { continue; }
+      if (ev.event !== 'message') continue; inboxSince = ev.id;
+      let m; try { m = JSON.parse(ev.message); } catch (e) { continue; }
+      if (!m || !/^[A-Z2-9]{6}$/.test(m.code || '') || m.code === myCode()) continue;
+      const known = fr.list.find((f) => f.code === m.code);
+      const from = (known && known.name) || String(m.from || 'Ein Freund').slice(0, 20);
+      invites = invites.filter((i) => i.code !== m.code); invites.push({ from, code: m.code, t: Date.now() });
+      log('Einladung von ' + from + ' (' + m.code + ')');
+      try { const n = new Notification({ title: 'APEX HORIZON', body: from + ' lädt dich ein! F10 drücken und BEITRETEN tippen.', icon: ICON }); n.on('click', () => backToLauncher()); n.show(); } catch (e) {}
+      sendFriends();
+    }
+  } catch (e) {}
+}
+async function sendInvite(code) {
+  if (!hostSt.on) startHosting();
+  if (!hostSt.link) { if (!pendingInv.includes(code)) pendingInv.push(code); return { ok: true, text: 'Deine Welt wird geöffnet, die Einladung geht gleich raus.' }; }
+  return postInvite(code);
+}
+async function postInvite(code) {
+  try { const r = await enet.fetch(RELAY + topic(code) + '-post', { method: 'POST', body: JSON.stringify({ from: fr.name || 'Ein Freund', code: myCode(), t: Date.now() }) }); return { ok: r.ok, text: r.ok ? 'Einladung gesendet.' : 'Einladung ging nicht (HTTP ' + r.status + ').' }; }
+  catch (e) { return { ok: false, text: 'Keine Internetverbindung.' }; }
+}
+function startFriends() {
+  sendFriends(); heartbeat(); pollFriends(); pollInbox();
+  setInterval(heartbeat, 4 * 60e3); setInterval(pollFriends, 60e3); setInterval(pollInbox, 20e3);
 }
 
 // ---- Grafik-Bibliothek (three.js r128) aus der App statt aus dem Internet: Spiel laeuft auch offline ----
@@ -275,6 +344,20 @@ ipcMain.on('play', (e, mode) => play(mode));
 ipcMain.on('quit', () => app.quit());
 ipcMain.on('host', () => { if (status.phase === 'ready') startHosting(); });
 ipcMain.handle('join', (e, code) => (status.phase === 'ready' ? joinCode(code) : { ok: false, text: 'Bitte kurz warten, das Spiel startet noch.' }));
+ipcMain.on('fr-name', (e, n) => { fr.name = String(n || '').replace(/[<>&"']/g, '').trim().slice(0, 16); frSave(); sendFriends(); heartbeat(); });
+ipcMain.handle('fr-add', (e, name, code) => {
+  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); name = String(name || '').replace(/[<>&"']/g, '').trim().slice(0, 16);
+  if (!/^[A-Z2-9]{6}$/.test(code)) return { ok: false, text: 'Der Code hat 6 Zeichen (ohne 0, 1, I und O).' };
+  if (code === myCode()) return { ok: false, text: 'Das ist dein eigener Code.' };
+  if (!name) return { ok: false, text: 'Bitte einen Namen eingeben.' };
+  fr.list = fr.list.filter((f) => f.code !== code); fr.list.push({ name, code }); frSave(); pollFriends();
+  return { ok: true, text: name + ' ist jetzt in deiner Liste.' };
+});
+ipcMain.on('fr-del', (e, code) => { fr.list = fr.list.filter((f) => f.code !== code); frSave(); sendFriends(); });
+ipcMain.handle('fr-invite', (e, code) => sendInvite(code));
+ipcMain.on('inv-del', (e, code) => { invites = invites.filter((i) => i.code !== code); sendFriends(); });
+let ldImg = null;
+ipcMain.on('ld-img', (e) => { try { if (ldImg === null) ldImg = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, 'lib', 'ladebild.jpg')).toString('base64'); } catch (x) { ldImg = ''; } e.returnValue = ldImg; });
 ipcMain.on('join-ws', (e) => { e.returnValue = joinWs || null; });
 ipcMain.on('copy', (e, t) => { try { clipboard.writeText(String(t)); } catch (x) {} });
 ipcMain.on('retry', async () => { if (status.phase === 'busy' || status.phase === 'error') { setStatus({ phase: 'update', text: 'Starte …' }); if (await startServer()) setStatus({ phase: 'ready', text: '', lan: lanAddrs() }); } });
@@ -286,4 +369,6 @@ ipcMain.on('oldsave-skip', () => { oldSave = null; try { fs.writeFileSync(OLD_DO
 app.on('second-instance', () => { const w = gameWins[0] || launcher; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
 app.whenReady().then(() => { try { serveLibs(); } catch (e) { log('libs: ' + e.message); } openLauncher(); boot(); });
 app.on('window-all-closed', () => app.quit());
+let quitting = false;
+app.on('before-quit', (e) => { if (quitting || status.phase !== 'ready') return; quitting = true; e.preventDefault(); Promise.race([heartbeat(false), new Promise((r) => setTimeout(r, 1500))]).then(() => app.quit()); });
 app.on('will-quit', () => { if (server) { try { server.kill(); } catch (e) {} } });
