@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.106 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.107 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -3590,6 +3590,251 @@ function p212Tick(dt) {
     const S = HERO.rig && HERO.rig.p212; if (S) { D.I.value.copy(S.I); D.J.value.copy(S.J); } else D.I.value.set(-1, 0, 0, 0);
   }
 }
+// ===== p214: Ein- und Aussteigen wie im echten Leben (Animations-Thread, 11.12.2026) =====
+// Vorher (p170): die Figur glitt in 0,8 s seitlich durch die geschlossene Tuer auf den Sitz, die Fuesse rutschten mit, die Tuer ging von allein auf.
+// Jetzt (nur Autos; Motorrad, Roller, Quad bleiben bei p170):
+//   Einsteigen: neben der Tuer stehen bleiben, Tuer am Griff aufziehen (die Hand geht mit der Tuer mit), eindrehen, inneres Bein ueber die Schwelle
+//   in den Fussraum, Kopf einziehen, am Tuerrahmen festhalten und hinsetzen, zweites Bein nachziehen, nach vorn drehen, Tuer von innen zuziehen.
+//   Aussteigen: Tuer von innen aufdruecken, aeusseres Bein raus auf den Boden, Kopf einziehen, am Rahmen hochziehen, zweites Bein raus, aufrichten, Tuer zudruecken.
+// Umsetzung: alle Ziele in Wagen-Koordinaten (Federung und Neigung laufen mit). Becken, Blickrichtung und Ducken folgen Zeit-Schluesseln (Hermite-Kurven);
+// Beine (Fuss flach am Boden bzw. auf den Pedalen) und Arme (Tuergriff, Tuerrahmen, Lenkrad) per Zwei-Knochen-IK (p173ArmIK) an Weltziele.
+// Am Anfang und Ende jeder Bewegung blendet p214Blend die Haltung 0,28 s weich ueber (Gangmodell <-> Ein-/Aussteigen <-> Fahrhaltung).
+// Haken: p170TrnFoot (Bewegung), p170Pose (Haltung), p173DoorTick (Tuer), Ende von heroRetarget (Ueberblenden), p170Enter/p170Exit (Start).
+// Debug: __apexDebug.P214 (on = false -> altes p170, K = Zeiten/Masse, err = letzter Fehler).
+const P214 = { on: true, err: null, n: 0, seat: {}, xf: null,
+  K: { sp: 1, xf: 0.28, duck: 0.5, duckS: 0.72, stand: 0.4, back: 0.15 } };
+const _z4a = new THREE.Vector3(), _z4b = new THREE.Vector3(), _z4c = new THREE.Vector3(), _z4d = new THREE.Vector3(), _z4e = new THREE.Vector3(), _z4f = new THREE.Vector3(),
+  _z4q = new THREE.Quaternion(), _z4q2 = new THREE.Quaternion(), _z4Y = new THREE.Vector3(0, 1, 0), _z4X = new THREE.Vector3(1, 0, 0);
+const p214S = (a, b, x) => { x = (x - a) / (b - a); return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); };
+const p214Ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// Hermite-Kurve durch Zeit-Schluessel [[t, a, b, c], ...] (Catmull-Rom, an den Enden ruhig); dim = 1 oder 3
+function p214Curve(keys, t, dim, out) {
+  const n = keys.length; let i = 0;
+  if (t <= keys[0][0]) i = -1; else if (t >= keys[n - 1][0]) i = n - 1; else while (i < n - 2 && t > keys[i + 1][0]) i++;
+  if (i < 0 || i >= n - 1) { const k = keys[i < 0 ? 0 : n - 1]; if (dim === 1) return k[1]; return out.set(k[1], k[2], k[3]); }
+  const k0 = keys[i], k1 = keys[i + 1], h = k1[0] - k0[0], u = (t - k0[0]) / h, u2 = u * u, u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+  const tan = (j, c) => { if (j <= 0 || j >= n - 1) return 0; const a = keys[j - 1], b = keys[j + 1]; if (Math.abs(b[c] - a[c]) < 1e-9) return 0;
+    // flache Stelle (Umkehr) -> Tangente 0, sonst Steigung ueber die Nachbarn
+    if ((keys[j][c] - a[c]) * (b[c] - keys[j][c]) <= 0) return 0; return (b[c] - a[c]) / (b[0] - a[0]); };
+  const f = (c) => h00 * k0[c] + h10 * h * tan(i, c) + h01 * k1[c] + h11 * h * tan(i + 1, c);
+  if (dim === 1) return f(1);
+  return out.set(f(1), f(2), f(3));
+}
+// Fuss-Spur: [{ t0, t1, a, c, b }] (Bezier a -> c -> b, weich), dazwischen steht der Fuss fest
+function p214Track(tr, t, out) {
+  let p = tr.p0; for (const m of tr.m) { if (t < m.t0) break; if (t >= m.t1) { p = m.b; continue; }
+    const u = p214S(0, 1, (t - m.t0) / (m.t1 - m.t0)), v = 1 - u; return out.set(v * v * m.a.x + 2 * u * v * m.c.x + u * u * m.b.x, v * v * m.a.y + 2 * u * v * m.c.y + u * u * m.b.y, v * v * m.a.z + 2 * u * v * m.c.z + u * u * m.b.z); }
+  return out.copy(p);
+}
+// Gewichts-Huegel: rein a..b, voll bis c, raus bis d
+const p214W = (t, a, b, c, d) => t < a || t > d ? 0 : t < b ? p214S(a, b, t) : t <= c ? 1 : 1 - p214S(c, d, t);
+
+// --- Masse der Figur (stehend) und Sitzplatz je Auto+Figur merken ---------------
+function p214Watch() {
+  const rig = HERO.rig; if (!rig || !walkerPerson) return;
+  try {
+    if (onFoot && !TRN.on && !W.air && !W.swim && (W.speed || 0) < 0.25 && walker.visible) {
+      if ((P214.n++ & 7) !== 0) return; const B = p170Bones(rig); if (!B.Hips) return;
+      const h = B.Hips.getWorldPosition(_z4a).y - W.y; if (h > 0.45 && h < 1.4) rig.p214hh = rig.p214hh ? rig.p214hh + (h - rig.p214hh) * 0.3 : h;
+    } else if (!onFoot && SELF_SIT && !TRN.on && CARS[curCar] && !(CAR_INFO[curCar] && CAR_INFO[curCar].bike) && !(P214.xf && P214.xf.t < P214.xf.d)) {
+      if ((P214.n++ & 15) !== 0) return; const B = p170Bones(rig); if (!B.Hips) return; car.updateMatrixWorld(true);
+      P214.seat[curCar + '|' + (FIG.playerId || '')] = car.worldToLocal(B.Hips.getWorldPosition(_z4a)).clone();
+    }
+  } catch (e) { P214.err = String(e && e.stack || e); }
+}
+function p214LegLen(B, s) { const a = B['UpperLeg' + s].getWorldPosition(_z4a), b = B['LowerLeg' + s].getWorldPosition(_z4b), c = B['Foot' + s].getWorldPosition(_z4c); return a.distanceTo(b) + b.distanceTo(c); }
+
+// --- Start: Ziele in Wagen-Koordinaten ausrechnen ------------------------------
+function p214Init() {
+  const rig = HERO.rig, v = CARS[curCar], I = v && v.p181in, B = p170Bones(rig), s = TRN.side >= 0 ? 1 : -1, mode = TRN.mode;
+  if (!B.Hips || !B.UpperLegL || !B.FootL || !B.UpperArmL || !B.HandL) return null;
+  car.updateMatrixWorld(true); rig.scene.updateMatrixWorld(true);
+  const D = p173CutDoor(curCar, s), sport = !!(D && D.sport), sl = B.sL > 0 ? 1 : -1;
+  const OUT = s * sl > 0 ? 'L' : 'R', IN = OUT === 'L' ? 'R' : 'L';   // OUT = Bein/Arm auf der Tuerseite (im Sitzen)
+  const L = 0.5 * (p214LegLen(B, 'L') + p214LegLen(B, 'R')), hh = rig.p214hh || L + 0.09;
+  const yf = I && I.yf !== undefined ? I.yf : 0.15, yc = I && I.yc !== undefined ? I.yc : 0.32;
+  const key = curCar + '|' + (FIG.playerId || '');
+  const Hs = mode === 'out' ? car.worldToLocal(B.Hips.getWorldPosition(new THREE.Vector3())) : (P214.seat[key] ? P214.seat[key].clone() : new THREE.Vector3(DRIVER_X, Math.max(yf + 0.12, yc + 0.06), (I && I.zs !== undefined ? I.zs : -0.42) + 0.02));
+  if (mode === 'out') P214.seat[key] = Hs.clone();
+  // Wagen-Punkte aus der Tuer (Schalen-Koordinaten -> Welt -> Wagen)
+  const sh = v.shell, toCar = (x, y, z) => car.worldToLocal(sh.localToWorld(new THREE.Vector3(x, y, z)));
+  const hw = D ? Math.max(0.7, D.xh) : (I && I.hw ? I.hw + 0.12 : 1.0);
+  const zR = D ? toCar(s * D.xh, D.yLo, D.zR).z : Hs.z - 0.3, zF = D ? toCar(s * D.xh, D.yLo, D.zF).z : Hs.z + 0.85;
+  const sill = D ? toCar(s * D.xh, D.yLo, D.zR).y + 0.04 : yf + 0.3;
+  const P = (u, y, z) => new THREE.Vector3(s * u, y, z);
+  // Boden neben der Tuer (Wagen-Koordinaten)
+  const gw = car.localToWorld(P(hw + 0.4, 0, Hs.z)); const g = car.worldToLocal(gw.set(gw.x, groundAt(gw.x, gw.z, W.y), gw.z)).y;
+  // Pedale/Fussraum (wie p192Car)
+  const fw = (v.wheels || []).filter(w => w.front), fz = fw.length ? fw[0].steer.position.z - fw[0].r - 0.05 : Hs.z + 1.2;
+  const pz = (dx) => Math.min(Hs.z + Math.sqrt(Math.max(0.04, (0.9 * L) ** 2 - (yf + 0.12 - Hs.y) ** 2 - dx * dx)), fz);
+  const Pi = P(s * Hs.x - 0.16, yf + 0.1, pz(0.16)), Po = P(s * Hs.x + 0.06, yf + 0.1, pz(0.06));
+  const us = s * Hs.x, uE = Math.max(us + 0.1, hw - 0.24), zSt = sport ? Hs.z - 0.05 : Math.min(Hs.z - 0.05, zR - P214.K.back);
+  const O = P(hw + P214.K.stand, g + hh, zSt), Hc = P(uE, Math.max(Hs.y, yc - 0.06) + 0.05, Hs.z + 0.02);
+  const sillC = (z, up) => P(hw + 0.04, Math.max(sill, g + 0.25) + up, z);
+  const stance = (h, yaw, side) => { const lx = Math.cos(yaw), lz = -Math.sin(yaw); return new THREE.Vector3(h.x + lx * 0.1 * side, g, h.z + lz * 0.1 * side); };   // side +1 = links der Person
+  const pl = (b) => b === 'L' ? sl : -sl;   // Knochen-Seite -> +1 links der Person
+  const T = { mode, s, t: 0, D, sport, OUT, IN, sl, L, Hs, O, g, hw, sill, yf, fz, Pi, Po, dk: sport || (I && I.yTop !== undefined && I.yTop - Hs.y < 0.62) ? P214.K.duckS : P214.K.duck, ft: {}, arm: {}, ok: true };
+  // Tuergriffe am Tuerblatt (bewegen sich mit der Tuer) und Griff am Rahmen
+  if (D) {
+    const hy = D.yLo + 0.58 * (D.yHi - D.yLo), hz = D.zR + 0.13, piv = D.piv; piv.updateMatrixWorld(true);
+    const loc = (x, y, z) => { const w = sh.localToWorld(new THREE.Vector3(x, y, z)); if (D.k < 0.02) return piv.worldToLocal(w); return new THREE.Vector3(x, y, z).sub(piv.position); };
+    T.hO = loc(s * (D.xh + 0.03), hy, hz); T.hI = loc(s * (D.xh - 0.1), hy - 0.04, hz + 0.08);
+    T.fr = toCar(s * (D.xh - 0.1), D.yHi - 0.04, D.zF - (sport ? 0.25 : 0.12));
+    if (!sport) T.dT = loc(s * (D.xh - 0.03), D.yHi - 0.07, D.zR + 0.28);   // Oberkante der offenen Tuer (festhalten)
+  } else T.fr = P(hw - 0.1, Hs.y + 0.75, Hs.z + 0.55);
+  if (I && I.swY !== undefined) { T.swI = P(us - 0.17, I.swY, I.swZ - 0.03); T.swO = P(us + 0.17, I.swY, I.swZ - 0.03); }
+  if (mode === 'in') {
+    const y0 = p214Ang(W.yaw - st.yaw), yA = -s * 1.15, h0 = car.worldToLocal(B.Hips.getWorldPosition(new THREE.Vector3()));
+    T.dur = 1.95; T.yaw = [[0, y0], [0.3, yA], [0.48, yA], [0.95, s * 0.55], [1.22, s * 0.48], [1.6, 0], [1.95, 0]];
+    T.hip = [[0, h0.x, h0.y, h0.z], [0.3, O.x, O.y, O.z], [0.48, O.x, O.y - 0.03, O.z], [0.85, s * (hw + 0.27), g + hh - 0.08, Hs.z - 0.02], [1.22, Hc.x, Hc.y, Hc.z], [1.6, Hs.x, Hs.y, Hs.z], [1.95, Hs.x, Hs.y, Hs.z]];
+    T.duck = [[0, 0], [0.3, 0.12], [0.7, 0.05], [1.02, 1], [1.38, 0.9], [1.7, 0.1], [1.95, 0]];
+    const fI0 = stance(O, st.yaw + yA, pl(IN)), fO0 = stance(O, st.yaw + yA, pl(OUT)), Fo = P(hw + 0.36, g, Math.max(Hs.z + 0.12, zSt + 0.12));
+    T.ft[IN] = { p0: fI0, m: [{ t0: 0.52, t1: 0.88, a: fI0, c: sillC(Hs.z + 0.3, 0.2), b: Pi }], yaw: [[0, yA], [0.52, yA], [0.88, 0]], pit: [[0.6, 0], [0.88, 0.12]], seat: 0.88 };
+    T.ft[OUT] = { p0: fO0, m: [{ t0: 0.58, t1: 0.82, a: fO0, c: P(hw + 0.4, g + 0.09, (fO0.z + Fo.z) / 2), b: Fo }, { t0: 1.24, t1: 1.6, a: Fo, c: sillC(Hs.z + 0.4, 0.22), b: Po }],
+      yaw: [[0, yA], [0.58, yA], [0.82, s * 0.45], [1.24, s * 0.45], [1.6, 0]], pit: [[1.35, 0], [1.6, 0.12]], seat: 1.6 };
+    T.door = [[0.26, 1], [1.7, 0]];
+    T.sitAt = 1.18;
+  } else {
+    const yE = s * 0.95, Of = P(hw + P214.K.stand + 0.02, g + hh, sport ? Hs.z - 0.1 : Math.min(Hs.z - 0.1, zR - P214.K.back - 0.05));
+    T.dur = 1.8; T.yaw = [[0, 0], [0.28, 0], [0.72, s * 0.55], [1.12, s * 0.62], [1.45, yE], [1.8, yE]];
+    T.hip = [[0, Hs.x, Hs.y, Hs.z], [0.3, Hs.x, Hs.y, Hs.z], [0.72, Hc.x, Hc.y, Hc.z], [1.12, s * (hw + 0.25), g + hh - 0.1, Hs.z - 0.02], [1.45, Of.x, Of.y, Of.z], [1.8, Of.x, Of.y, Of.z]];
+    T.duck = [[0, 0], [0.35, 0.1], [0.68, 1], [1.0, 0.95], [1.38, 0.08], [1.8, 0]];
+    const Fo = P(hw + 0.34, g, Hs.z + 0.2), fIe = stance(Of, st.yaw + yE, pl(IN)), fOe = stance(Of, st.yaw + yE, pl(OUT));
+    T.ft[OUT] = { p0: Po, m: [{ t0: 0.3, t1: 0.7, a: Po, c: sillC(Hs.z + 0.38, 0.2), b: Fo }, { t0: 1.2, t1: 1.44, a: Fo, c: P(hw + 0.42, g + 0.09, (Fo.z + fOe.z) / 2), b: fOe }],
+      yaw: [[0, 0], [0.3, 0], [0.7, s * 0.5], [1.2, s * 0.5], [1.44, yE]], pit: [[0.3, 0.12], [0.55, 0]], seat: -1, seat0: 0.3 };
+    T.ft[IN] = { p0: Pi, m: [{ t0: 0.78, t1: 1.14, a: Pi, c: sillC(Hs.z + 0.28, 0.2), b: fIe }], yaw: [[0, 0], [0.78, 0], [1.14, yE]], pit: [[0.78, 0.12], [1.0, 0]], seat: -1, seat0: 0.78 };
+    T.door = [[0.14, 1], [1.4, 0]]; T.Of = Of; T.yE = yE;
+    T.sitAt = 0.95;
+  }
+  // Arme: Griff aussen (Einsteigen), Griff innen (Ein-/Aussteigen), Rahmen, Lenkrad
+  if (mode === 'in') {
+    // welcher Arm naeher am Griff steht (Blick zum Wagen, Griff hinten)
+    let ha = IN; if (T.hO) { const yA = st.yaw - s * 1.15, lx = Math.cos(yA), lz = -Math.sin(yA); D.piv.updateMatrixWorld(true); const hw0 = D.piv.localToWorld(T.hO.clone()), ow = car.localToWorld(O.clone());
+      ha = ((hw0.x - ow.x) * lx + (hw0.z - ow.z) * lz) * sl > 0 ? 'L' : 'R'; }
+    T.arm[ha] = [{ w: [0.06, 0.26, 0.56, 0.72], p: 'hO' }];
+    T.arm[OUT] = (T.arm[OUT] || []).concat([{ w: [0.82, 1.0, 1.36, 1.52], p: T.dT ? 'dT' : 'fr' }, { w: [1.5, 1.66, 1.92, 2.2], p: 'hI' }]);
+    T.arm[IN] = (T.arm[IN] || []).concat(T.swI ? [{ w: [1.3, 1.62, 9, 9], p: 'swI' }] : []);
+  } else {
+    T.arm[OUT] = [{ w: [-1, 0, 0, 0.14], p: 'swO' }, { w: [0, 0.13, 0.42, 0.56], p: 'hI' }, { w: [0.48, 0.62, 1.04, 1.2], p: T.dT ? 'dT' : 'fr' }, { w: [1.2, 1.36, 1.56, 1.74], p: 'hO' }];
+    T.arm[IN] = T.swI ? [{ w: [-1, 0, 0.18, 0.5], p: 'swI' }] : [];
+  }
+  return T;
+}
+
+// --- Bewegung je Physik-Schritt (statt p170TrnFoot) -----------------------------
+function p214Foot(dt) {
+  if (!P214.on || TRN.bike || !HERO.rig || !CARS[curCar]) return false;
+  if (TRN.mode === 'in' && TRN.ph === 'walk') return false;
+  try {
+    let T = TRN.p214;
+    if (!T) { T = TRN.p214 = p214Init(); if (!T) { TRN.p214 = { ok: false }; return false; } p214Snap(false); }
+    if (!T.ok) return false;
+    T.t += dt * P214.K.sp; TRN.t = T.t; W.air = false; W.vx = W.vz = 0; W.speed = 0;
+    // Tuer
+    for (const [td, tg] of T.door) if (T.t >= td && T.t - dt * P214.K.sp < td) { p173Door(T.s, tg); if (tg === 0 && T.mode === 'in' && T.D) p173DoorThunk(0.0); }
+    if (!T.sat && T.t >= T.sitAt) { T.sat = true; if (T.mode === 'in') { susp.vroll += T.s * 0.32; susp.vy -= 0.35; } else susp.vroll -= T.s * 0.18; }
+    // Becken -> W (Kamera folgt), Blickrichtung
+    car.updateMatrixWorld(true);
+    const h = car.localToWorld(p214Curve(T.hip, T.t, 3, _z4a)); W.x = h.x; W.z = h.z; W.yaw = st.yaw + p214Curve(T.yaw, T.t, 1);
+    if (T.t >= T.dur) {
+      if (T.mode === 'in') { p214Snap(true); TRN.on = false; TRN.p214 = null; setOnFoot(false); toast('Eingestiegen'); }
+      else { p214Snap(false); const o = car.localToWorld(T.Of.clone()); W.x = o.x; W.z = o.z; W.y = groundAt(W.x, W.z, W.y); W.yaw = st.yaw + T.yE; ANIM.yaw = W.yaw; TRN.on = false; TRN.p214 = null; }
+    }
+    return true;
+  } catch (e) { P214.err = String(e && e.stack || e); console.error(e); if (TRN.p214) TRN.p214.ok = false; return false; }
+}
+function p214DoorTick() {   // statt des TRN-Teils von p173DoorTick: Tuer steuert p214Foot; Motorstart danach wie bisher
+  const T = TRN.p214; P173.doorSide = TRN.side; P173.doorT = 0.6; P173.trnPh = 'p214'; P173.wasIn = TRN.mode === 'in';   // doorSide/doorT: wird der Vorgang abgebrochen, faellt die Tuer danach zu
+  if (T && T.ok === false) { p173Door(TRN.side, 1); P173.doorSide = TRN.side; P173.doorT = 0.35; }
+}
+
+// --- Haltung (am Ende von p170Pose, statt der alten Sitz-Biegung) --------------
+function p214Pose(rig, B) {
+  const T = TRN.p214; if (!T || !T.ok) return false;
+  try {
+    const t = T.t, s = T.s;
+    car.updateMatrixWorld(true);
+    // Koerper drehen und so schieben, dass das Becken am Ziel liegt
+    const yaw = st.yaw + p214Curve(T.yaw, t, 1); walker.rotation.set(0, yaw, 0); walker.updateMatrixWorld(true);
+    const H = car.localToWorld(p214Curve(T.hip, t, 3, _z4a)), hp = B.Hips.getWorldPosition(_z4b);
+    walker.position.add(_z4c.subVectors(H, hp)); walker.updateMatrixWorld(true);
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), R = _z4d.set(-fz, 0, fx);   // R = rechts der Person (Drehachse fuers Vorbeugen)
+    // Kopf einziehen: Ruecken rund, Kopf bleibt etwas oben
+    const dk = p214Curve(T.duck, t, 1) * T.dk;
+    if (dk > 0.002) { rotateBoneWorld(B.Spine, R, -dk * 0.55); rotateBoneWorld(B.Chest, R, -dk * 0.4); if (B.Neck) rotateBoneWorld(B.Neck, R, dk * 0.25); if (B.Head) rotateBoneWorld(B.Head, R, dk * 0.2); }
+    // Oberkoerper beim Aufziehen/Zuziehen leicht zur Tuer
+    const tw = T.mode === 'in' ? -s * 0.25 * p214W(t, 1.5, 1.68, 1.85, 1.95) : s * 0.3 * p214W(t, 0, 0.12, 0.4, 0.6);
+    if (Math.abs(tw) > 0.002) rotateBoneWorld(B.Chest, _z4Y, tw);
+    walker.updateMatrixWorld(true);
+    // Beine
+    for (const sd of ['L', 'R']) {
+      const tr = T.ft[sd]; if (!tr) continue; const up = B['UpperLeg' + sd], lo = B['LowerLeg' + sd], ft = B['Foot' + sd]; if (!up || !lo || !ft) continue;
+      const P = car.localToWorld(p214Track(tr, t, _z4e)), fy = st.yaw + p214Curve(tr.yaw, t, 1), pit = tr.pit ? p214Curve(tr.pit, t, 1) : 0;
+      // Knie: im Stehen nach vorn, im Sitz nach vorn-oben (Fussraum)
+      const seatK = tr.seat > 0 ? p214S(tr.seat - 0.3, tr.seat, t) : tr.seat0 !== undefined ? 1 - p214S(tr.seat0, tr.seat0 + 0.35, t) : 0;
+      const pole = _z4f.set(Math.sin(fy), 0.25 + 1.2 * seatK, Math.cos(fy)).normalize().multiplyScalar(0.6).add(_z4c.set(fx, 0, fz).multiplyScalar(0.4));
+      p173ArmIK(up, lo, ft, P, pole); lo.updateMatrixWorld(true);
+      // Fuss: flach in Fussrichtung (Modellraum: Einheitsdrehung = flach), auf den Pedalen Spitze etwas tiefer
+      const par = B.Hips.parent; par.getWorldQuaternion(_z4q); _z4q2.setFromAxisAngle(_z4Y, p214Ang(fy - yaw)); _z4q.multiply(_z4q2); _z4q2.setFromAxisAngle(_z4X, pit); _z4q.multiply(_z4q2);
+      setBoneWorldQuat(ft, _z4q.clone());
+    }
+    // Arme: Ziele mischen (Gewicht 0 = Haltung aus dem Clip)
+    for (const sd of ['L', 'R']) {
+      const L = T.arm[sd]; if (!L || !L.length) continue; let ws = 0; const acc = _z4e.set(0, 0, 0);
+      for (const a of L) { const w = p214W(t, a.w[0], a.w[1], a.w[2], a.w[3]); if (w < 0.001) continue; const p = p214ArmPt(T, a.p, _z4f); if (!p) continue; acc.addScaledVector(p, w); ws += w; }
+      if (ws < 0.002) continue;
+      const up = B['UpperArm' + sd], lo = B['LowerArm' + sd], hd = B['Hand' + sd]; if (!up || !lo || !hd) continue;
+      const cur = hd.getWorldPosition(_z4a); if (ws > 1) { acc.multiplyScalar(1 / ws); ws = 1; } else acc.addScaledVector(cur, 1 - ws);
+      const side = (sd === 'L' ? T.sl : -T.sl), pole = _z4b.set(-fx * 0.3 + Math.cos(yaw) * side * 0.5, -1, -fz * 0.3 - Math.sin(yaw) * side * 0.5);
+      p173ArmIK(up, lo, hd, acc, pole);
+    }
+    // Blick: zum Tuergriff, sonst geradeaus
+    if (B.Head && T.mode === 'in' && t < 0.6 && T.hO) { const k = p214W(t, 0, 0.12, 0.4, 0.6) * 0.35; if (k > 0.002) rotateBoneWorld(B.Head, _z4Y, -s * k); }
+    rig.scene.updateMatrixWorld(true);
+    return true;
+  } catch (e) { P214.err = String(e && e.stack || e); console.error(e); T.ok = false; return false; }
+}
+function p214ArmPt(T, k, out) {
+  if (k === 'hO' || k === 'hI' || k === 'dT') { if (!T.D || !T[k]) return null; T.D.piv.updateMatrixWorld(true); return T.D.piv.localToWorld(out.copy(T[k])); }
+  if (!T[k]) return null; return car.localToWorld(out.copy(T[k]));
+}
+
+// --- Weiches Ueberblenden (Gang <-> Einsteigen <-> Fahrhaltung) -----------------
+function p214Snap(inCar) {
+  const rig = HERO.rig; if (!rig) return;
+  const B = p170Bones(rig); if (!B.Hips) return;
+  rig.scene.updateMatrixWorld(true); car.updateMatrixWorld(true);
+  const q = new Map(); for (const e of rig.bones) q.set(e.hb, e.hb.quaternion.clone());
+  const hp = B.Hips.getWorldPosition(new THREE.Vector3()), yaw = walker.rotation.y;
+  P214.xf = { t: 0, d: P214.K.xf, q, hipL: B.Hips.position.clone(), car: inCar, hp: inCar ? car.worldToLocal(hp) : hp, yaw: inCar ? yaw - st.yaw : yaw, t0: simTime };
+}
+function p214Blend(rig) {
+  const X = P214.xf; if (!X || rig !== HERO.rig) return;
+  const t = simTime - X.t0; if (t >= X.d || t < 0) { P214.xf = null; return; }
+  const k = p214S(0, 1, t / X.d), B = p170Bones(rig); if (!B.Hips) return;
+  try {
+    for (const e of rig.bones) { const q0 = X.q.get(e.hb); if (q0) e.hb.quaternion.slerpQuaternions(q0, e.hb.quaternion.clone(), k); }
+    B.Hips.position.lerpVectors(X.hipL, B.Hips.position.clone(), k);
+    // Koerper: Drehung und Becken-Lage
+    car.updateMatrixWorld(true);
+    const y0 = X.car ? X.yaw + st.yaw : X.yaw, y1 = walker.rotation.y; walker.rotation.y = y0 + p214Ang(y1 - y0) * k; walker.updateMatrixWorld(true);
+    rig.scene.updateMatrixWorld(true);
+    const want = X.car ? car.localToWorld(_z4a.copy(X.hp)) : _z4a.copy(X.hp);
+    const cur = B.Hips.getWorldPosition(_z4b); want.lerp(cur, k);
+    walker.position.add(_z4c.subVectors(want, cur)); walker.updateMatrixWorld(true);
+    rig.scene.updateMatrixWorld(true);
+  } catch (e) { P214.err = String(e && e.stack || e); P214.xf = null; }
+}
+function p214Stand(s) {   // Stehplatz neben der Tuer (Wagen-Koordinaten wie p170World), letzter Wegpunkt beim Hingehen
+  try {
+    const v = CARS[curCar], I = v && v.p181in, D = p173CutDoor(curCar, s); if (!v || !D) return null; car.updateMatrixWorld(true);
+    const key = curCar + '|' + (FIG.playerId || ''), zs = P214.seat[key] ? P214.seat[key].z : (I && I.zs !== undefined ? I.zs : -0.42) + 0.02;
+    const w = car.worldToLocal(v.shell.localToWorld(new THREE.Vector3(s * D.xh, D.yLo, D.zR)));
+    const z = D.sport ? zs - 0.05 : Math.min(zs - 0.05, w.z - P214.K.back);
+    return [s * (Math.max(0.7, D.xh) + P214.K.stand), z];
+  } catch (e) { return null; }
+}
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
 function p190Render() {
   if (!P190.init) p190Init();
@@ -6796,18 +7041,20 @@ function p170Enter() {
   const lx = dx * c - dz * s, lz = dx * s + dz * c, side = lx >= 0 ? 1 : -1, wps = [];
   if (!bike && Math.abs(lz) > 2.2) wps.push([side * 1.6, Math.sign(lz) * Math.min(Math.abs(lz), 3.0)]);
   wps.push(bike ? [side * 0.8, -0.15] : [side * 1.42, -0.45]);
-  Object.assign(TRN, { on: true, mode: 'in', ph: 'walk', t: 0, wps, side, bike });
+  if (!bike && P214.on) { const q = p214Stand(side); if (q) wps[wps.length - 1] = q; }   // p214
+  Object.assign(TRN, { on: true, mode: 'in', ph: 'walk', t: 0, wps, side, bike, p214: null });
   return true;
 }
 function p170Exit(side) {
   if (mapId !== 'city' || !walkerPerson || !HERO.rig || !onFoot || BOAT.on) return;
   const bike = !!(CAR_INFO[curCar] && CAR_INFO[curCar].bike), p0 = p170Seat();
-  Object.assign(TRN, { on: true, mode: 'out', ph: 'out', t: bike ? 0 : -0.55, side: side >= 0 ? 1 : -1, bike, p0: { x: p0.x, z: p0.z, y: p0.y, yaw: st.yaw }, p1: { x: W.x, z: W.z, y: W.y, yaw: W.yaw } });
-  W.x = p0.x; W.z = p0.z; W.y = p0.y; W.yaw = st.yaw; ANIM.exit = 0; ANIM.crouch = 0; snapCamera = true; playDoorSound('swing');
+  Object.assign(TRN, { on: true, mode: 'out', ph: 'out', t: bike ? 0 : -0.55, side: side >= 0 ? 1 : -1, bike, p214: null, p0: { x: p0.x, z: p0.z, y: p0.y, yaw: st.yaw }, p1: { x: W.x, z: W.z, y: W.y, yaw: W.yaw } });
+  W.x = p0.x; W.z = p0.z; W.y = p0.y; W.yaw = st.yaw; ANIM.exit = 0; ANIM.crouch = 0; snapCamera = true; if (bike || !P214.on) playDoorSound('swing');
 }
 function p170Cancel() { TRN.on = false; SWIM.climb = null; W.swim = false; if (P170A.swCls) { P170A.swCls = false; document.body.classList.remove('swim'); } }
 const p170YawLerp = (a, b, t) => { let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d)); return a + d * t; };
 function p170TrnFoot(dt) {
+  if (p214Foot(dt)) return;   // p214
   TRN.t += dt; W.air = false;
   if (TRN.ph === 'walk') {
     const [tx, tz] = p170World(TRN.wps[0][0], TRN.wps[0][1]), dx = tx - W.x, dz = tz - W.z, d = Math.hypot(dx, dz), stp = 2.3 * dt;
@@ -6817,7 +7064,7 @@ function p170TrnFoot(dt) {
     TRN.ph = 'sit'; TRN.t = 0; W.vx = W.vz = 0; W.speed = 0;
     TRN.p0 = { x: p[0], z: p[1], y: groundAt(p[0], p[1], W.y), yaw: st.yaw - TRN.side * Math.PI / 2 };
     const s1 = p170Seat(); TRN.p1 = { x: s1.x, z: s1.z, y: s1.y, yaw: st.yaw };
-    playDoorSound('swing'); return;
+    if (TRN.bike || !P214.on) playDoorSound('swing'); return;
   }
   const dur = TRN.bike ? 0.6 : (TRN.mode === 'in' ? 0.85 : 0.75), k = Math.min(1, TRN.t / dur);
   const A = TRN.mode === 'in' ? TRN.p0 : TRN.p1, Bp = TRN.mode === 'in' ? TRN.p1 : TRN.p0;   // A = draussen, Bp = Sitz
@@ -6915,6 +7162,7 @@ function p170Pose(rig) {
   const trn = TRN.on && TRN.ph !== 'walk';
   if (!trn && (!onFoot || SELF_SIT || CHAIR.on || MP.ride || BOAT.on || PLANE.on || HELI.on || JT.on || TK.on)) return;
   const B = p170Bones(rig); _vpi = 0;
+  if (trn && P214.on && TRN.p214 && TRN.p214.ok && p214Pose(rig, B)) return;   // p214
   if (trn) {   // teilweise Sitzen + Ducken (lokal, wie heroSit)
     const sk = TRN.sitK || 0, bk = TRN.bike;
     p174SitPose(rig, curCar); if (rig.legs) p174SitHip(rig, sk);
@@ -7261,7 +7509,8 @@ function p173DoorTick(dt) {
   const v = CARS[curCar];
   if (P173.lastCar !== curCar) { if (P173.lastCar) p173DoorsSnap(P173.lastCar); P173.lastCar = curCar; }
   // Ein-/Aussteigen steuert die Fahrertuer
-  if (TRN.on && !TRN.bike) {
+  if (TRN.on && !TRN.bike && P214.on && !(TRN.p214 && TRN.p214.ok === false)) p214DoorTick();   // p214: Tuer per Hand
+  else if (TRN.on && !TRN.bike) {
     if (TRN.mode === 'in') { const near = TRN.ph !== 'walk' || TRN.wps.length === 1 && Math.hypot(p170World(TRN.wps[0][0], TRN.wps[0][1])[0] - W.x, p170World(TRN.wps[0][0], TRN.wps[0][1])[1] - W.z) < 1.3; if (near) p173Door(TRN.side, 1); }
     else p173Door(TRN.side, 1);
     P173.doorSide = TRN.side; P173.doorT = 0.35;
@@ -18297,6 +18546,7 @@ function heroRetarget(R) {
   if (R ? rig.sit : SELF_SIT || MP.ride || CHAIR.on || (BOAT.on && BOAT.cur && BOAT.cur.sit)) heroSit(rig);
   if (!R && SELF_SIT && rig.bike && curCar === 'quad' && !onFoot) { rig.scene.updateMatrixWorld(true); quadPose(rig); }
   if (!R) { p170Pose(rig); if (SELF_SIT && !rig.bike && !onFoot) { rig.scene.updateMatrixWorld(true); try { p192CarPre(rig); p173DriverPose(rig); } catch (e) { console.error(e); } } if (SELF_SIT && !onFoot) p192Ride(rig); }
+  if (!R && P214.xf) p214Blend(rig);   // p214
   rig.scene.updateMatrixWorld(true);
   if (rig.p212) { try { p212Hair(rig); } catch (e) { P212.err = String(e && e.stack || e); rig.p212 = null; } }   // p212
 }
@@ -20591,7 +20841,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P214, P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -20752,6 +21002,7 @@ function frameBody(now) {
   try { p198Tick(dtReal); } catch (e) { console.error(e); }   // p198 Autos + Tankstelle
   try { p201Tick(dtReal); } catch (e) { console.error(e); }   // p201 Spielspass
   try { p203Tick(dtReal); } catch (e) { console.error(e); }   // p203 Nachtclub
+  try { p214Watch(); } catch (e) {}   // p214
   try { p212Tick(dtReal); } catch (e) { P212.err = String(e && e.stack || e); }   // p212 Haare, Glanz, Blicke
   try { p210Tick(); } catch (e) { P210.err = String(e && e.stack || e); if (!P210.logged) { P210.logged = 1; console.error(e); } }   // p210 Figuren: Kontaktschatten + Eigenschatten
   try { p204Tick(dtReal); } catch (e) { console.error(e); }   // p204 Spiegelungen + Lichtstreifen
