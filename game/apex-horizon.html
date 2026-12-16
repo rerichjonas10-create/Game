@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.110 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.111 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -21952,6 +21952,377 @@ function p220Init() {
   p220StartShown();
 }
 try { p220Init(); } catch (e) { console.error('p220', e); }
+
+// ---- p221-story.js (v1.0.111) ----
+// Hauptgeschichte "Die Rahn-Akte": vier Kapitel mit eigenen Figuren (Mara, Funke, Kommissarin Castell, Viktor Rahn),
+// kurzen Dialogen als Untertitel, Zielanzeige, Kapitelkarten, goldenen Startstrahlen und Symbolen auf Karte/Minikarte.
+// Schritt-Arten: talk (Dialog abwarten), go (Ort erreichen), use (Aktionsknopf an Punkten, zu Fuss), lose (Fahndung abschuetteln),
+// tail (einem Laster folgen, der kinematisch ueber rnRoute faehrt). Fehlschlag -> zurueck zum letzten Abschnitt (cp).
+// Haengt sich ein ueber Wrapper um msnTick / msnBusy / msnLabel / msnAction / msnDraw. Speicher: SAVE.data.p221 { done, intro, n }.
+const P221 = {
+  on: true, want: -1, cur: null, ci: -1, si: 0, cp: 0, t: 0, st: null, err: '', ready: false, introT: 0, hud: null, sub: null, card: null, panel: null,
+  q: [], line: null, lineT: 0, beacons: [], mark: null, useMarks: [], npcs: {}, truck: null, lastTxt: '', failT: 0, cardT: 0, lastPos: null,
+  WHO: { mara: ['Mara', '#f0b93a'], funke: ['Funke', '#59c7ff'], castell: ['Kommissarin Castell', '#9fe08a'], du: ['Du', '#e8edf2'], rahn: ['Viktor Rahn', '#ff7a66'] },
+  PL: {}
+};
+P221.CH = [
+  { id: 'k1', name: 'Neu in Meridia', at: 'WERK', reward: 800, desc: 'Lern Mara kennen und zeig ihr bei einer Probefahrt zum Hafen, wie du fährst.',
+    steps: [
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Da bist du ja. Willkommen in Meridia.'], ['mara', 'Ich bin Mara. Die Halle hier gehört mir. Noch.'], ['du', 'Noch?'], ['mara', 'Lange Geschichte. Erst will ich sehen, wie du fährst. Einmal zum Hafen und zurück.']] },
+      { type: 'go', at: 'HAFEN', veh: 'car', road: true, txt: 'Probefahrt: Fahr zum Hafen', cp: true, say: [['mara', 'Ich höre über Funk mit. Bring mir den Wagen heil zurück.']] },
+      { type: 'go', at: 'WERK', veh: 'car', road: true, txt: 'Fahr zurück zur Werkhalle', cp: true, say: [['mara', 'Siehst du die grauen Laster am Kai? Rahn Logistik. Merk dir den Namen.']] },
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Sauber gefahren.'], ['mara', 'Viktor Rahn will meine Halle. Erst mit Geld, jetzt mit Druck.'], ['mara', 'Komm wieder, wenn du Zeit hast. Ich hätte da eine Abholung am Hafen.']] }
+    ] },
+  { id: 'k2', name: 'Die falsche Fracht', at: 'WERK', reward: 1500, desc: 'Hol Maras Kiste am Hafen ab und sieh dir an, was Rahn Logistik dort verlädt.',
+    steps: [
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Am Kai liegt eine Kiste Ersatzteile für mich. Halt dabei die Augen offen.'], ['funke', 'Hier ist Funke. Ich höre für Mara den Hafenfunk ab und bleibe bei dir im Ohr.']] },
+      { type: 'go', at: 'HAFEN', road: true, txt: 'Fahr zum Hafen', cp: true },
+      { type: 'use', pts: 'FOTO', label: 'FOTO MACHEN', txt: 'Steig aus und fotografiere die Fässer', cp: true, say: [['funke', 'Steig aus. Die blauen Fässer da stehen auf keiner Frachtliste.']], fx: 'foto' },
+      { type: 'lose', heat: 2.3, txt: 'Häng die Hafenwache ab', cp: true, say: [['funke', 'Mist, sie haben dich gesehen. Rahn hat Freunde bei der Hafenwache. Weg da!']] },
+      { type: 'go', at: 'WERK', road: true, txt: 'Zurück zur Werkhalle', say: [['funke', 'Ruhig jetzt. Fahr zu Mara.']] },
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Fässer ohne Papiere. Das ist kein Schrott, das ist Gift.'], ['funke', 'Heute fährt wieder ein Laster raus. Wir sollten wissen, wohin.'], ['mara', 'Dann warte am Hafentor auf ihn.']] }
+    ] },
+  { id: 'k3', name: 'Spur ins Moor', at: 'HAFEN', reward: 2000, desc: 'Folge dem grauen Laster unauffällig bis zu seinem Ziel und sichere dort Proben.',
+    steps: [
+      { type: 'talk', lines: [['funke', 'Da ist er. Grauer Laster mit Plane.'], ['funke', 'Bleib dran, aber nicht zu dicht. Wenn er dich bemerkt, war alles umsonst.']] },
+      { type: 'tail', from: 'HAFEN', to: 'MOOR', veh: 'car', txt: 'Folge dem Laster', cp: true, mid: [['funke', 'Er nimmt die Landstraße nach Süden. Da draußen liegt nur das Graumoor.']] },
+      { type: 'use', pts: 'PROBE', label: 'PROBE NEHMEN', txt: 'Nimm Proben an den Fässern im Moor', cp: true, say: [['funke', 'Er hat abgeladen und ist weg. Schau dir an, was er dagelassen hat.']], fx: 'probe' },
+      { type: 'talk', lines: [['du', 'Drei Fässer, alle undicht. Das Wasser schillert.'], ['mara', 'Das reicht für eine Anzeige. Komm zurück. Ich kenne jemanden bei der Polizei, dem ich traue.']] }
+    ] },
+  { id: 'k4', name: 'Gegenwind', at: 'WERK', reward: 5000, fin: true, desc: 'Bring Fotos und Proben zu Kommissarin Castell, bevor Rahn dich aus dem Verkehr zieht.',
+    steps: [
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Rahn weiß Bescheid. Er hat dich als Autodieb gemeldet.'], ['castell', 'Castell hier. Ich kann die Fahndung erst stoppen, wenn die Proben auf meinem Tisch liegen.'], ['castell', 'Kommen Sie zum Revier. Und bitte in einem Stück.']] },
+      { type: 'go', at: 'WACHE', road: true, heat: 3.2, keepHeat: true, clear: true, txt: 'Bring die Beweise zum Polizeirevier', cp: true, say: [['funke', 'Alle Streifen suchen dich. Nimm Nebenstraßen.']] },
+      { type: 'talk', npc: 'castell', lines: [['castell', 'Fotos, Proben, die Fahrtroute. Das genügt.'], ['castell', 'Herr Rahn bekommt heute noch Besuch.'], ['mara', 'Die Halle bleibt. Und du hast hier einen Platz, wenn du willst.'], ['funke', 'Willkommen in Meridia. Diesmal richtig.']] }
+    ] }
+];
+function p221Save() { const d = SAVE.data; if (!d.p221 || typeof d.p221 !== 'object') d.p221 = { done: 0, intro: 0, n: {} }; if (!d.p221.n) d.p221.n = {}; return d.p221; }
+function p221Pos() { return msnPos(); }
+function p221Free(x, z) { try { return !footBlocked(x, z, true); } catch (e) { return true; } }
+function p221Near(x, z, R) {   // naechste freie Stelle zu Fuss (Spirale)
+  if (p221Free(x, z)) return [x, z];
+  for (let r = 1.5; r <= (R || 14); r += 1.5) for (let a = 0; a < 6.28; a += 0.6) { const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; if (p221Free(px, pz)) return [px, pz]; }
+  return [x, z];
+}
+function p221Prep() {
+  if (P221.ready || !city || !TR || !MSN.ready) return;
+  const PL = P221.PL, tw = city.tuneW;
+  PL.WERK = tw ? [tw.front[0], tw.front[1] - 3] : [112, 149];
+  PL.WERKN = tw ? [tw.front[0] + 4.5, tw.front[1] + 0.5] : [116, 152];
+  PL.HAFEN = msnRoad(-180, -238);
+  const hf = PL.HAFEN; PL.FOTO = [[hf[0] - 9, hf[1] - 9], [hf[0] + 10, hf[1] - 11]].map(p => p221Near(p[0], p[1]));
+  const L = LAKES[2]; PL.MOOR = msnRoad(160, 990);
+  PL.PROBE = [[0.42, -1.07], [0.7, -0.82], [0.12, -1.1]].map(k => p221Near(L.cx + L.rx * k[0], L.cz + L.rz * k[1], 8));
+  const ps = (typeof NBW !== 'undefined' && NBW.by.p178_pstat) || null;
+  PL.WACHE = ps ? msnRoad(ps.x, ps.z) : msnRoad(city.police.cx, city.police.cz);
+  PL.WACHEN = PL.WACHE;
+  P221.ready = true;
+}
+function p221At(k) { return typeof k === 'string' ? P221.PL[k] : k; }
+
+// ---------- Anzeige: Ziel (links), Untertitel (unten), Kapitelkarte ----------
+function p221Ui() {
+  if (P221.hud) return;
+  const css = document.createElement('style');
+  css.textContent = '#p221Hud{position:fixed;left:calc(16px + env(safe-area-inset-left));top:calc(236px + env(safe-area-inset-top));z-index:39;display:none;max-width:min(330px,44vw);padding:10px 12px 10px 14px;border-left:3px solid #e9b949;border-radius:4px 12px 12px 4px;background:linear-gradient(90deg,rgba(10,11,14,.9),rgba(10,11,14,.62));color:#fff;font:600 14px/1.3 system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:auto}' +
+    '#p221Hud .k{font:700 11px/1.2 system-ui,sans-serif;letter-spacing:.14em;color:#e9b949;text-transform:uppercase}#p221Hud .z{margin-top:3px;font-size:15px}#p221Hud .d{margin-top:2px;color:#c9d0d8;font-weight:500;font-size:13px}#p221Hud .w{color:#ff9d7a}' +
+    '#p221Hud button{margin-top:7px;min-height:32px;padding:4px 10px;border-radius:8px;border:1px solid rgba(233,185,73,.5);background:rgba(0,0,0,.35);color:#e9b949;font:600 12px system-ui,sans-serif;cursor:pointer}' +
+    '#p221Sub{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:41;display:none;max-width:min(760px,86vw);padding:10px 18px;border-radius:12px;background:rgba(8,9,12,.8);color:#fff;font:500 17px/1.35 system-ui,sans-serif;text-align:center;text-shadow:0 1px 2px #000;box-shadow:0 6px 22px rgba(0,0,0,.4);pointer-events:auto;cursor:pointer}' +
+    '#p221Sub b{display:block;font:700 12px/1.2 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;margin-bottom:3px}#p221Sub i{display:block;margin-top:4px;font:500 11px system-ui,sans-serif;color:#9aa3ad;font-style:normal}' +
+    '#p221Card{position:fixed;inset:0;z-index:42;display:none;pointer-events:none;align-items:center;justify-content:center;flex-direction:column;background:linear-gradient(180deg,rgba(0,0,0,.72),rgba(0,0,0,0) 30%,rgba(0,0,0,0) 70%,rgba(0,0,0,.72));opacity:0;transition:opacity .6s}' +
+    '#p221Card.show{opacity:1}#p221Card .a{font:700 14px/1 system-ui,sans-serif;letter-spacing:.42em;color:#e9b949;text-transform:uppercase;text-shadow:0 2px 8px #000}#p221Card .b{margin-top:12px;font:800 clamp(30px,6vw,64px)/1.05 system-ui,sans-serif;color:#fff;text-shadow:0 4px 22px #000;text-align:center;padding:0 20px}#p221Card .c{margin-top:14px;font:600 17px/1.3 system-ui,sans-serif;color:#e8edf2;text-shadow:0 2px 8px #000;text-align:center}' +
+    '#p221Panel{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}#p221Panel .box{width:min(680px,94vw);max-height:88vh;overflow-y:auto;padding:18px 20px;border-radius:16px;border:1px solid rgba(233,185,73,.45);background:#0d0e11;color:#fff;font:500 14px/1.4 system-ui,sans-serif}' +
+    '#p221Panel h2{margin:0 0 2px;font:800 22px system-ui,sans-serif;color:#e9b949;letter-spacing:.04em}#p221Panel .row{display:flex;gap:12px;align-items:center;padding:10px 12px;margin-top:8px;border-radius:12px;background:rgba(255,255,255,.06)}#p221Panel .row.done{background:rgba(46,224,106,.12)}#p221Panel .row.lock{opacity:.45}#p221Panel .nr{font:800 22px system-ui,sans-serif;color:#e9b949;width:34px;text-align:center;flex:none}#p221Panel .tx{flex:1;min-width:0}#p221Panel .tx b{display:block;font-size:16px}#p221Panel .tx span{color:#c9d0d8;font-size:13px}' +
+    '@media (max-height:520px){#p221Hud{top:calc(170px + env(safe-area-inset-top))}#p221Sub{bottom:calc(96px + env(safe-area-inset-bottom));font-size:15px}}';
+  document.head.appendChild(css);
+  const hud = document.createElement('div'); hud.id = 'p221Hud';
+  const k = document.createElement('div'); k.className = 'k'; const z = document.createElement('div'); z.className = 'z'; const d = document.createElement('div'); d.className = 'd';
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Kapitel abbrechen'; b.onclick = () => { playClick(); p221Stop('Kapitel abgebrochen. Der goldene Strahl führt dich wieder hin.'); };
+  hud.append(k, z, d, b); document.body.appendChild(hud); P221.hud = { el: hud, k, z, d };
+  const sub = document.createElement('div'); sub.id = 'p221Sub'; const sb = document.createElement('b'), ss = document.createElement('span'), si = document.createElement('i'); sub.append(sb, ss, si);
+  sub.addEventListener('click', () => p221Skip()); document.body.appendChild(sub); P221.sub = { el: sub, b: sb, s: ss, i: si };
+  const card = document.createElement('div'); card.id = 'p221Card'; const ca = document.createElement('div'); ca.className = 'a'; const cb = document.createElement('div'); cb.className = 'b'; const cc = document.createElement('div'); cc.className = 'c'; card.append(ca, cb, cc);
+  document.body.appendChild(card); P221.card = { el: card, a: ca, b: cb, c: cc };
+}
+function p221Card(a, b, c, sec) { p221Ui(); const C = P221.card; C.a.textContent = a; C.b.textContent = b; C.c.textContent = c || ''; C.el.style.display = 'flex'; void C.el.offsetWidth; C.el.classList.add('show'); P221.cardT = sec || 3.6; }
+function p221Say(lines) { for (const l of lines) P221.q.push(l); }
+function p221Skip() { if (P221.line) P221.lineT = 0; }
+function p221SubTick(dt) {
+  const S = P221.sub; if (!S) return;
+  if (P221.line) { P221.lineT -= dt; if (P221.lineT <= 0) P221.line = null; }
+  if (!P221.line && P221.q.length) {
+    const l = P221.q.shift(), w = P221.WHO[l[0]] || [l[0], '#fff'];
+    P221.line = l; P221.lineT = Math.max(2.4, 1.3 + l[1].length * 0.058);
+    S.b.textContent = w[0]; S.b.style.color = w[1]; S.s.textContent = l[1]; S.i.textContent = (document.body.classList.contains('p2pc') ? 'Enter' : 'Tippen') + ' = weiter';
+    try { p221Blip(l[0]); } catch (e) {}
+  }
+  const vis = !!P221.line && isRunning(); if (P221.subVis !== vis) { P221.subVis = vis; S.el.style.display = vis ? 'block' : 'none'; }
+}
+function p221Blip(who) {   // kurzer Funk-Ton je Sprecher (kein Sprachsample)
+  if (typeof audio === 'undefined' || !audio || !soundOn) return;
+  const c = audio.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+  o.type = 'sine'; o.frequency.value = { mara: 520, funke: 660, castell: 440, du: 380, rahn: 300 }[who] || 500;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(g); g.connect(audio.master || c.destination); o.start(t); o.stop(t + 0.18);
+}
+addEventListener('keydown', (e) => { if (e.key === 'Enter' && P221.line && !(e.target && e.target.tagName === 'INPUT')) p221Skip(); if (e.key === 'Escape' && P221.panel && P221.panel.style.display !== 'none') { P221.panel.style.display = 'none'; e.stopPropagation(); } }, true);
+
+// ---------- Figuren an den Treffpunkten (vorhandene Passanten-Modelle) ----------
+function p221Npc(id, at, kind) {
+  let n = P221.npcs[id];
+  if (!n) { if (!PEOPLE.length) return null; let s = 7 + kind * 13; const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    const p = makePerson(kind, r); n = P221.npcs[id] = { p, at: null }; scene.add(p.root); }
+  if (at && (!n.at || n.at[0] !== at[0] || n.at[1] !== at[1])) { n.at = at; n.p.root.position.set(at[0], groundAt(at[0], at[1]), at[1]); }
+  return n;
+}
+function p221NpcTick(dt) {
+  if (!P221.ready) return;
+  const [x, z] = p221Pos(), S = p221Save();
+  const want = { mara: P221.PL.WERKN }; if (S.done >= 3 || (P221.cur && P221.cur.id === 'k4')) want.castell = p221Near(P221.PL.WACHE[0] + 4, P221.PL.WACHE[1] + 4, 10);
+  for (const id in want) {
+    const at = want[id], near = Math.hypot(x - at[0], z - at[1]) < 90; let n = P221.npcs[id];
+    if (!n && near) n = p221Npc(id, at, id === 'mara' ? 1 : 3);
+    if (!n) continue; n.p.root.visible = near; if (!near) continue;
+    const r = n.p.root; r.position.y = groundAt(at[0], at[1]);
+    const ty = Math.atan2(x - at[0], z - at[1]); let d = ty - r.rotation.y; while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832; r.rotation.y += d * Math.min(1, dt * 4);
+    n.p.mixer.update(dt);
+    if (!n.p.heroRig && !n.figTry) { const e = typeof FIG !== 'undefined' && FIG.npc && FIG.npc[id === 'mara' ? 'nina' : 'sophie']; if (e) { n.figTry = 1; try { figRig(n.p, e.g, e.mn, e.mx, 1); } catch (er) { P221.err = 'fig ' + er; } } }
+    if (n.p.heroRig) { try { P186.go = 1; heroRetarget(n.p.heroRig); } catch (er) {} }
+  }
+}
+
+// ---------- Laster fuer das Verfolgen (prozedural, keine Marke) ----------
+function p221Truck() {
+  if (P221.truck) return P221.truck;
+  const g = new THREE.Group(), M = (c, r, m) => new THREE.MeshStandardMaterial({ color: srgb(c), roughness: r, metalness: m || 0 });
+  const grey = M('#6e747b', 0.55, 0.3), dark = M('#1b1d20', 0.8), tarp = M('#4d5a4a', 0.95), glass = M('#0f1a22', 0.15, 0.6), blue = M('#1f5fa8', 0.6, 0.2);
+  const box = (w, h, d, x, y, z, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = true; g.add(b); return b; };
+  box(2.3, 0.35, 7.2, 0, 0.85, -0.4, dark); box(2.35, 1.75, 2.0, 0, 1.9, 2.2, grey); box(2.2, 0.75, 0.06, 0, 2.3, 3.21, glass); box(2.37, 0.5, 0.5, 0, 1.3, 3.0, dark);
+  box(2.4, 1.9, 4.9, 0, 2.0, -1.5, tarp); box(2.44, 0.12, 4.94, 0, 1.08, -1.5, grey);
+  for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 12), blue); c.position.set(-0.7 + i * 0.7, 1.55, -3.75); c.castShadow = true; g.add(c); }
+  const wg = new THREE.CylinderGeometry(0.5, 0.5, 0.34, 16); wg.rotateZ(Math.PI / 2); const wheels = [];
+  for (const [x, z] of [[-1.05, 2.3], [1.05, 2.3], [-1.05, -1.6], [1.05, -1.6], [-1.05, -2.8], [1.05, -2.8]]) { const w = new THREE.Mesh(wg, dark); w.position.set(x, 0.5, z); g.add(w); wheels.push(w); }
+  const lm = new THREE.MeshBasicMaterial({ color: srgb('#ff2a1a') }), hm = new THREE.MeshBasicMaterial({ color: srgb('#fff2c8') });
+  for (const x of [-0.95, 0.95]) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.05), lm); a.position.set(x, 1.0, -4.02); g.add(a); const h = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.05), hm); h.position.set(x, 1.3, 3.26); g.add(h); }
+  g.visible = false; scene.add(g); P221.truck = { g, wheels, s: 0, v: 0, path: null, cum: null, len: 0 }; return P221.truck;
+}
+function p221Path(a, b) {
+  const pts = rnRoute(a[0], a[1], b[0], b[1]), P = [pts[0]]; for (let i = 1; i < pts.length; i++) if (Math.hypot(pts[i][0] - P[P.length - 1][0], pts[i][1] - P[P.length - 1][1]) > 0.5) P.push(pts[i]);
+  const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  return { P, cum, len: cum[cum.length - 1] };
+}
+function p221PathAt(T, s) {
+  s = Math.max(0, Math.min(T.len - 0.01, s)); let lo = 0, hi = T.cum.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T.cum[m] <= s) lo = m; else hi = m; }
+  const a = T.P[lo], b = T.P[hi], L = (T.cum[hi] - T.cum[lo]) || 1, k = (s - T.cum[lo]) / L, fx = (b[0] - a[0]) / L, fz = (b[1] - a[1]) / L;
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, fx, fz];
+}
+function p221TruckPlace(T, dt) {
+  const a = p221PathAt(T, T.s), b = p221PathAt(T, T.s + 4), c = p221PathAt(T, T.s - 3);
+  let fx = b[0] - c[0], fz = b[1] - c[1]; const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+  const x = a[0] - fz * 1.9, z = a[1] + fx * 1.9, y0 = groundAt(x + fx * 2.3, z + fz * 2.3), y1 = groundAt(x - fx * 2.3, z - fz * 2.3);
+  T.g.position.set(x, (y0 + y1) / 2, z); T.g.rotation.set(0, Math.atan2(fx, fz), 0); T.g.rotateX(-Math.atan2(y0 - y1, 4.6));
+  for (const w of T.wheels) w.rotation.x += T.v * dt / 0.5;
+  T.x = x; T.z = z;
+}
+
+// ---------- Ablauf ----------
+function p221Step() { return P221.cur && P221.cur.steps[P221.si]; }
+function p221Marks(pts) {
+  for (const m of P221.useMarks) m.visible = false;
+  if (!pts) return;
+  pts.forEach((p, i) => { let m = P221.useMarks[i]; if (!m) { m = P221.useMarks[i] = makeBeacon('#59c7ff'); m.scale.set(0.45, 0.5, 0.45); } m.position.set(p[0], groundAt(p[0], p[1]), p[1]); m.visible = true; });
+}
+function p221Props(kind) {   // blaue Faesser an den Beweis-Punkten (bleiben stehen, sobald einmal gebaut)
+  const key = 'props_' + kind; if (P221[key]) { P221[key].visible = true; return; }
+  const g = new THREE.Group(), geo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 14), mat = new THREE.MeshStandardMaterial({ color: srgb('#1f5fa8'), roughness: 0.55, metalness: 0.25 }), rim = new THREE.MeshStandardMaterial({ color: srgb('#d9c23a'), roughness: 0.6 });
+  const pts = P221.PL[kind];
+  pts.forEach((p, i) => { for (let k = 0; k < 3; k++) { const a = i * 2.1 + k * 2.2, x = p[0] + Math.cos(a) * 1.3, z = p[1] + Math.sin(a) * 1.3, m = new THREE.Mesh(geo, mat); const lay = kind === 'PROBE' && k === 2;
+      m.position.set(x, groundAt(x, z) + (lay ? 0.3 : 0.45), z); if (lay) m.rotation.z = Math.PI / 2; m.castShadow = true; g.add(m);
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.12, 14), rim); r.position.copy(m.position); r.rotation.copy(m.rotation); g.add(r); } });
+  scene.add(g); P221[key] = g;
+}
+function p221Enter() {
+  const s = p221Step(), S = P221.st = { t: 0, left: null, done: [], warn: 0, lost: 0, close: 0, mid: false, wasHeat: 0 };
+  P221.lastTxt = ''; p221Marks(null); if (P221.mark) P221.mark.visible = false; setWaypoint(null);
+  if (!s) return;
+  if (s.cp) P221.cp = P221.si;
+  if (s.say) p221Say(s.say);
+  if (s.type === 'talk') p221Say(s.lines);
+  if (s.heat) { WANTED.heat = Math.max(WANTED.heat, s.heat); WANTED.lostT = 0; S.wasHeat = 1; }
+  if (s.type === 'go') { const p = p221At(s.at); if (!P221.mark) P221.mark = makeBeacon('#e9b949'); P221.mark.position.set(p[0], groundAt(p[0], p[1]), p[1]); P221.mark.visible = true; if (s.road) setWaypoint(p[0], p[1]); }
+  if (s.type === 'use') { const pts = P221.PL[s.pts]; S.left = pts.map((p, i) => i); p221Props(s.pts); p221Marks(pts); setWaypoint(pts[0][0], pts[0][1]); }
+  if (s.type === 'tail') { const T = p221Truck(), R = p221Path(p221At(s.from), p221At(s.to)); T.P = R.P; T.cum = R.cum; T.len = R.len; T.s = 26; T.v = 0; T.g.visible = true; p221TruckPlace(T, 0); }
+}
+function p221Start(i) {
+  if (msnBusy() || mapId !== 'city' || !P221.ready) return;
+  const c = P221.CH[i]; if (!c) return;
+  p221Ui(); P221.want = -1; P221.cur = c; P221.ci = i; P221.si = 0; P221.cp = 0; P221.q.length = 0; P221.line = null;
+  for (const b of P221.beacons) if (b) b.visible = false;
+  p221Card('Kapitel ' + (i + 1), c.name, 'Die Rahn-Akte'); playClick();
+  P221.hud.el.style.display = 'block'; p221Enter();
+}
+function p221Stop(msg) {
+  const T = P221.truck; if (T) T.g.visible = false;
+  P221.cur = null; P221.ci = -1; P221.si = 0; P221.q.length = 0; P221.line = null; p221Marks(null); if (P221.mark) P221.mark.visible = false; setWaypoint(null);
+  if (P221.hud) P221.hud.el.style.display = 'none';
+  if (msg) toast(msg);
+}
+function p221Fail(msg) {   // zurueck zum letzten Abschnitt
+  const s = p221Step(); if (s && s.heat && !s.keepHeat) clearWanted();
+  toast(msg + ' – noch einmal ab dem letzten Abschnitt'); P221.q.length = 0; P221.line = null; P221.si = P221.cp; P221.failT = 2.5;
+  const T = P221.truck; if (T) T.g.visible = false;
+  p221Enter();
+}
+function p221Next() {
+  const s = p221Step(); if (s && s.clear) clearWanted();
+  P221.si++; playClick();
+  if (P221.si >= P221.cur.steps.length) { p221Win(); return; }
+  p221Enter();
+}
+function p221Win() {
+  const c = P221.cur, i = P221.ci, S = p221Save(), first = S.done <= i;
+  if (first) S.done = i + 1; S.n[c.id] = (S.n[c.id] || 0) + 1;
+  const pay = first ? c.reward : Math.round(c.reward * 0.25);
+  p221Stop(''); addMoney(pay, 'Die Rahn-Akte'); writeSave();
+  if (c.fin) p221Card('Die Rahn-Akte', 'Abgeschlossen', 'Rahn ist gestoppt, Maras Halle bleibt. +' + fmtEuro(pay) + ' · Alle Kapitel sind im Menü unter GESCHICHTE wiederholbar.', 7);
+  else p221Card('Kapitel ' + (i + 1) + ' geschafft', c.name, '+' + fmtEuro(pay) + ' · Weiter am goldenen Strahl: ' + P221.CH[i + 1].name, 5);
+}
+function p221Busted() { const b = document.getElementById('bust'); return !!(b && b.classList.contains('show')); }
+function p221Hud(z, d, warn) {
+  const H = P221.hud, t = z + '|' + d + '|' + warn; if (t === P221.lastTxt) return; P221.lastTxt = t;
+  H.k.textContent = 'Kapitel ' + (P221.ci + 1) + ' · ' + P221.cur.name; H.z.textContent = z; H.d.textContent = d; H.d.className = warn ? 'd w' : 'd';
+}
+function p221Tick(dt) {
+  if (!P221.on || !city) return;
+  p221Prep(); if (!P221.ready) return;
+  const run = isRunning();
+  if (P221.cardT > 0 && run) { P221.cardT -= dt; if (P221.cardT <= 0) { const C = P221.card; C.el.classList.remove('show'); setTimeout(() => { if (P221.cardT <= 0) C.el.style.display = 'none'; }, 700); } }
+  p221SubTick(run ? dt : 0); p221NpcTick(dt); p221Beacons();
+  const S0 = p221Save();
+  if (!P221.cur) {   // Einstieg: einmaliger Anruf von Mara
+    if (!S0.intro && S0.done === 0 && run && !msnBusy()) { P221.introT += dt; if (P221.introT > 5) { S0.intro = 1; writeSave(); p221Ui(); p221Say([['mara', 'Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Meridia gezogen.'], ['mara', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.']]); const p = P221.PL.WERK; setWaypoint(p[0], p[1]); } }
+    return;
+  }
+  if (mapId !== 'city') { p221Stop(''); return; }
+  if (!run) return;
+  const s = p221Step(), S = P221.st, [x, z] = p221Pos(); S.t += dt; if (P221.failT > 0) P221.failT -= dt;
+  // Festnahme oder K.O. -> Abschnitt wiederholen
+  if (P221.failT <= 0 && p221Busted()) { p221Fail('Erwischt'); P221.failT = 7; P221.ko = 0; return; }
+  if (P221.ko) { P221.ko = 0; if (P221.failT <= 0) { p221Fail('Das ging schief'); P221.failT = 5; return; } }
+  if (s.heat) { const h = WANTED.heat > 0; if (!h && S.wasHeat && s.type !== 'lose' && !s.keepHeat) { } S.wasHeat = h ? 1 : 0; }
+  if (s.type === 'talk') { p221Hud('Hör zu', '', false); if (!P221.line && !P221.q.length && S.t > 0.5) p221Next(); return; }
+  if (s.type === 'go') {
+    const p = p221At(s.at), d = Math.hypot(x - p[0], z - p[1]); let need = '';
+    if (P221.mark) P221.mark.userData.ring.scale.setScalar(1 + Math.sin(performance.now() / 300) * 0.08);
+    if (d < (s.r || 16)) { if (s.veh === 'car' && onFoot) need = 'Nur mit dem Fahrzeug'; else if (!onFoot && Math.abs(st.vLong) > 6) need = 'Anhalten'; else { p221Next(); return; } }
+    p221Hud(s.txt, need || Math.round(d) + ' m' + (s.heat ? ' · Polizei sucht dich' : ''), !!need); return;
+  }
+  if (s.type === 'lose') {
+    if (WANTED.heat <= 0) { toast('Abgehängt!'); p221Next(); return; }
+    p221Hud(s.txt, 'Fahr außer Sicht, bis die Sterne verschwinden', false); return;
+  }
+  if (s.type === 'use') {
+    const pts = P221.PL[s.pts]; let bd = 1e9, bi = -1; for (const i of S.left) { const d = Math.hypot(x - pts[i][0], z - pts[i][1]); if (d < bd) { bd = d; bi = i; } }
+    S.near = bd < 4.2 && onFoot ? bi : -1;
+    if (bi >= 0 && (!ROUTE.dest || Math.hypot(ROUTE.dest.x - pts[bi][0], ROUTE.dest.z - pts[bi][1]) > 1) && bd > 30) setWaypoint(pts[bi][0], pts[bi][1]);
+    const n = pts.length - S.left.length;
+    p221Hud(s.txt + ' (' + n + '/' + pts.length + ')', bd < 4.2 ? (onFoot ? 'Drück ' + s.label : 'Erst aussteigen') : Math.round(bd) + ' m bis zum blauen Strahl', bd < 4.2 && !onFoot); return;
+  }
+  if (s.type === 'tail') {
+    const T = P221.truck, d = Math.hypot(x - T.x, z - T.z);
+    const want = S.t < 3 ? 0 : d > 120 ? 5 : d > 70 ? 11 : 16.5; T.v += Math.max(-7 * dt, Math.min(3.2 * dt, want - T.v)); T.s += T.v * dt; p221TruckPlace(T, dt);
+    if (!S.mid && s.mid && T.s > T.len * 0.42) { S.mid = true; p221Say(s.mid); }
+    if (T.s >= T.len - 12) { T.g.visible = false; p221Next(); return; }
+    let warn = '';
+    if (s.veh === 'car' && onFoot && S.t > 6) warn = 'Steig wieder ein';
+    if (d > 190) { S.lost += dt; warn = 'Du verlierst ihn! Näher ran'; if (S.lost > 9) { p221Fail('Laster verloren'); return; } } else S.lost = 0;
+    if (d < 13 && S.t > 4) { S.close += dt; warn = 'Zu dicht! Abstand halten'; if (S.close > 3.5) { p221Fail('Der Fahrer hat dich bemerkt'); return; } } else S.close = Math.max(0, S.close - dt * 0.5);
+    p221Hud(s.txt, warn || 'Abstand ' + Math.round(d) + ' m · noch ' + Math.max(0, Math.round((T.len - T.s) / 10) * 10) + ' m', !!warn); return;
+  }
+}
+function p221UseNow() {   // Aktionsknopf an einem Beweis-Punkt
+  const s = p221Step(), S = P221.st; if (!s || s.type !== 'use' || S.near < 0 || S.near === undefined) return false;
+  const pts = P221.PL[s.pts], p = pts[S.near]; S.left.splice(S.left.indexOf(S.near), 1); if (P221.useMarks[S.near]) P221.useMarks[S.near].visible = false; S.near = -1;
+  try { if (s.fx === 'foto') { p221Flash(); noiseHit(audio.ctx.currentTime, 'highpass', 5200, 2, 0.25, 0.05); } else playClick(); for (let k = 0; k < 10; k++) FX.emit(p[0], groundAt(p[0], p[1]) + 0.8, p[1], (Math.random() - 0.5) * 2, 1 + Math.random() * 1.5, (Math.random() - 0.5) * 2, s.fx === 'foto' ? [1, 1, 1] : [0.45, 0.85, 0.4], 0.06, 0.1, 1, 0.6, -3); } catch (e) {}
+  if (!S.left.length) p221Next(); else toast(s.fx === 'foto' ? 'Foto gespeichert' : 'Probe gesichert');
+  return true;
+}
+function p221Flash() { let f = P221.flashEl; if (!f) { f = P221.flashEl = document.createElement('div'); f.style.cssText = 'position:fixed;inset:0;z-index:43;background:#fff;opacity:0;pointer-events:none;transition:opacity .45s'; document.body.appendChild(f); } f.style.transition = 'none'; f.style.opacity = '0.85'; void f.offsetWidth; f.style.transition = 'opacity .45s'; f.style.opacity = '0'; }
+function p221NextCh() { const S = p221Save(); if (P221.want >= 0 && P221.want <= S.done && P221.want < P221.CH.length) return P221.want; return S.done < P221.CH.length ? S.done : -1; }
+function p221Beacons() {   // goldener Strahl am Start des naechsten Kapitels
+  const i = p221NextCh(), vis = !msnBusy() && mapId === 'city' && i >= 0;
+  for (let k = 0; k < P221.beacons.length; k++) if (P221.beacons[k] && k !== i) P221.beacons[k].visible = false;
+  if (i < 0) return; const p = p221At(P221.CH[i].at), [x, z] = p221Pos(), near = vis && Math.hypot(x - p[0], z - p[1]) < 420;
+  let b = P221.beacons[i]; if (!b) { if (!near) return; b = P221.beacons[i] = makeBeacon('#e9b949'); b.position.set(p[0], groundAt(p[0], p[1]), p[1]); }
+  b.visible = near;
+}
+function p221Startable() {
+  if (!P221.on || !P221.ready || P221.cur || msnBusy() || mapId !== 'city') return -1;
+  const i = p221NextCh(); if (i < 0) return -1; const p = p221At(P221.CH[i].at), [x, z] = p221Pos();
+  return Math.hypot(x - p[0], z - p[1]) < 15 ? i : -1;
+}
+function p221Label() {
+  const s = p221Step(); if (s && s.type === 'use' && P221.st && P221.st.near >= 0) return s.label;
+  const i = p221Startable(); return i >= 0 ? 'GESCHICHTE: ' + P221.CH[i].name.toUpperCase() : '';
+}
+function p221Action() { if (p221UseNow()) return true; const i = p221Startable(); if (i < 0) return false; p221Start(i); return true; }
+
+// ---------- Kapitel-Uebersicht (Menue GESCHICHTE) ----------
+function p221Panel(open) {
+  p221Ui();
+  if (!P221.panel) { const w = P221.panel = document.createElement('div'); w.id = 'p221Panel'; const b = document.createElement('div'); b.className = 'box'; w.appendChild(b); w.addEventListener('click', (e) => { if (e.target === w) w.style.display = 'none'; }); document.body.appendChild(w); }
+  const w = P221.panel; w.style.display = open ? 'flex' : 'none'; if (!open) return;
+  const box = w.firstChild, S = p221Save(); box.textContent = '';
+  const h = document.createElement('h2'); h.textContent = 'DIE RAHN-AKTE'; const sub = document.createElement('div'); sub.style.color = '#c9d0d8';
+  sub.textContent = S.done >= P221.CH.length ? 'Geschichte abgeschlossen. Du kannst jedes Kapitel noch einmal spielen.' : 'Kapitel ' + (S.done + 1) + ' von ' + P221.CH.length + '. Starte am goldenen Strahl mit dem Aktionsknopf.';
+  box.append(h, sub);
+  P221.CH.forEach((c, i) => {
+    const r = document.createElement('div'); r.className = 'row' + (i < S.done ? ' done' : i > S.done ? ' lock' : '');
+    const nr = document.createElement('div'); nr.className = 'nr'; nr.textContent = i < S.done ? '✓' : String(i + 1);
+    const tx = document.createElement('div'); tx.className = 'tx'; const b = document.createElement('b'); b.textContent = c.name; const sp = document.createElement('span'); sp.textContent = i > S.done ? 'Noch gesperrt' : c.desc + ' Belohnung ' + fmtEuro(c.reward) + '.'; tx.append(b, sp);
+    r.append(nr, tx);
+    if (i <= S.done) { const go = document.createElement('button'); go.type = 'button'; go.className = 'go'; go.style.cssText = 'flex:none;min-height:44px;padding:8px 12px;font-size:14px;border-radius:10px;';
+      go.textContent = i < S.done ? 'NOCHMAL' : 'ZIEL SETZEN';
+      go.onclick = () => { playClick(); w.style.display = 'none'; const p = p221At(c.at);
+        if (!P221.ready || mapId !== 'city') { toast('Erst in die Stadt starten'); return; }
+        p221Resume(); if (msnBusy()) { toast(P221.cur ? 'Erst das laufende Kapitel beenden oder abbrechen' : 'Erst den laufenden Auftrag beenden'); return; }
+        P221.want = i; setWaypoint(p[0], p[1]); toast('Navi: ' + c.name + ' (goldener Strahl)'); };
+      r.appendChild(go); }
+    box.appendChild(r);
+  });
+  const cl = document.createElement('button'); cl.type = 'button'; cl.className = 'go alt'; cl.textContent = 'SCHLIESSEN'; cl.style.cssText = 'margin-top:14px;min-height:44px;'; cl.onclick = () => { playClick(); w.style.display = 'none'; }; box.appendChild(cl);
+}
+function p221Resume() { try { const b = document.getElementById('p2Resume'); if (b && !startEl.hidden && st.started) b.click(); } catch (e) {} }
+function p221MenuBtn() {   // Knopf GESCHICHTE im Haupt-/Pausemenue (p220-Seitenleiste)
+  if (document.getElementById('p221Btn')) return;
+  const nav = document.querySelector('#start .p2nav'), ref = document.getElementById('goSettings'); if (!nav && !ref) return;
+  const b = document.createElement('button'); b.type = 'button'; b.id = 'p221Btn'; b.className = ref ? ref.className : 'go';
+  if (ref && ref.children.length >= 2) { const a = ref.children[0].cloneNode(false), c = ref.children[1].cloneNode(false); a.textContent = 'Geschichte'; c.textContent = 'Die Rahn-Akte: Kapitel und Fortschritt'; b.append(a, c); } else b.textContent = 'GESCHICHTE';
+  b.onclick = () => { playClick(); p221Panel(true); };
+  if (ref && ref.parentNode) ref.parentNode.insertBefore(b, ref); else nav.appendChild(b);
+}
+// ---------- Karte / Minikarte ----------
+function p221Draw(g, px, r) {
+  if (!P221.ready) return;
+  const s = p221Step();
+  if (P221.cur && s) {
+    let p = null; if (s.type === 'go') p = p221At(s.at); else if (s.type === 'tail' && P221.truck) p = [P221.truck.x, P221.truck.z];
+    const pts = s.type === 'use' ? P221.st.left.map(i => P221.PL[s.pts][i]) : p ? [p] : [];
+    for (const q of pts) { const [a, b] = px(q[0], q[1]); g.strokeStyle = '#e9b949'; g.lineWidth = r * 0.3; g.beginPath(); g.arc(a, b, r * (1.2 + Math.sin(performance.now() / 250) * 0.15), 0, 7); g.stroke(); msnIcon(g, a, b, r * 0.9, s.type === 'tail' ? '🚚' : '★', false, '#e9b949'); }
+    return;
+  }
+  if (msnBusy()) return;
+  const i = p221NextCh(); if (i < 0) return; const p = p221At(P221.CH[i].at), [a, b] = px(p[0], p[1]); msnIcon(g, a, b, r * 1.15, '★', false, '#e9b949');
+}
+// ---------- Einhaengen ----------
+{ const _t = msnTick; msnTick = function (dt) { _t(dt); try { p221Tick(dt); } catch (e) { if (!P221.err) console.error(e); P221.err = String(e && e.stack || e).slice(0, 400); } }; }
+{ const _b = msnBusy; msnBusy = function () { return !!P221.cur || _b(); }; }
+{ const _l = msnLabel; msnLabel = function () { let a = ''; try { a = p221Label(); } catch (e) {} return a || _l(); }; }
+{ const _a = msnAction; msnAction = function () { try { if (p221Action()) return true; } catch (e) { P221.err = String(e); } return _a(); }; }
+{ const _d = msnDraw; msnDraw = function (g, px, r) { _d(g, px, r); try { p221Draw(g, px, r); } catch (e) {} }; }
+{ const _k = knockedOut; knockedOut = function (a, b) { if (P221.cur) P221.ko = 1; return _k(a, b); }; }
+try { p221MenuBtn(); setInterval(p221MenuBtn, 1500); } catch (e) {}
+try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apexDebug, { P221, p221Start, p221Next, p221Stop, p221Panel, p221Save }); } catch (e) {}
 
 updateCamera(0);
 drawGauge();
