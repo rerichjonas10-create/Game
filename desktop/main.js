@@ -82,7 +82,11 @@ function lanAddrs() {
 }
 async function startServer() {
   if (!(await portFree(PORT))) {
-    setStatus({ phase: 'busy', text: 'Das alte Server-Fenster "APEX HORIZON Server" laeuft noch. Bitte schliessen (unten in der Taskleiste) und dann ERNEUT VERSUCHEN tippen.' });
+    if (await isApexServer()) {   // z. B. der Online-Server fuers Internet laeuft schon: einfach mitbenutzen
+      log('Port ' + PORT + ': vorhandener APEX-Server wird mitbenutzt');
+      return true;
+    }
+    setStatus({ phase: 'busy', text: 'Ein anderes Programm belegt Port 8080. Bitte es schliessen und dann ERNEUT VERSUCHEN tippen.' });
     return false;
   }
   server = utilityProcess.fork(path.join(GAME, 'apex-server.js'), [String(PORT), '--no-open'], { cwd: GAME, stdio: 'pipe', serviceName: 'APEX HORIZON Server' });
@@ -92,6 +96,14 @@ async function startServer() {
   for (let i = 0; i < 50; i++) { if (await ping()) return true; await new Promise((r) => setTimeout(r, 100)); }
   setStatus({ phase: 'error', text: 'Der Spiel-Server startet nicht. ' + serverLog.slice(-300) });
   return false;
+}
+function isApexServer() {
+  return new Promise((res) => {
+    const r = http.get({ host: '127.0.0.1', port: PORT, path: '/status', timeout: 1500 }, (x) => {
+      let d = ''; x.on('data', (c) => { d += c; }); x.on('end', () => { try { res(JSON.parse(d).game === 'apex-horizon'); } catch (e) { res(false); } });
+    });
+    r.on('error', () => res(false)); r.on('timeout', () => { r.destroy(); res(false); });
+  });
 }
 function ping() {
   return new Promise((res) => { const r = http.get({ host: '127.0.0.1', port: PORT, path: '/status', timeout: 800 }, (x) => { x.resume(); res(x.statusCode === 200); }); r.on('error', () => res(false)); r.on('timeout', () => { r.destroy(); res(false); }); });
