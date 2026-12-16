@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>APEX HORIZON</title>
+<style>
+  :root { --gold: #ffb21f; --gold2: #ffd27a; --ink: #f2efe8; --mute: #a39d92; --line: rgba(255,210,122,.18); --glass: rgba(10,10,12,.62);
+    --disp: "Bahnschrift", "Bahnschrift SemiCondensed", "DIN Alternate", "Segoe UI", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at 20% 110%, #2a1606, #050506 60%); color: var(--ink); font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+
+  /* ---------- Hintergrund: Jonas' Stadtbild, langsamer Kameraflug ---------- */
+  .bg { position: fixed; top: -4%; bottom: -4%; right: -3%; width: 68vw; background: url(lib/menubild.jpg) center 55% / cover no-repeat; -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 30%); animation: drift 46s ease-in-out infinite alternate; filter: saturate(1.08) contrast(1.05); }
+  @keyframes drift { from { transform: scale(1.02) translate(0, 0); } to { transform: scale(1.14) translate(-2.5%, -1.5%); } }
+  .shade { position: fixed; inset: 0; pointer-events: none;
+    background: linear-gradient(90deg, rgba(4,4,6,.9) 0%, rgba(4,4,6,.7) 34%, rgba(4,4,6,.1) 62%, rgba(4,4,6,.35) 100%),
+                linear-gradient(0deg, rgba(4,4,6,.95) 0%, rgba(4,4,6,0) 32%), linear-gradient(180deg, rgba(4,4,6,.7) 0%, rgba(4,4,6,0) 22%); }
+  .sun { position: fixed; right: -10vw; top: 18vh; width: 70vw; height: 70vh; pointer-events: none; mix-blend-mode: screen;
+    background: radial-gradient(closest-side, rgba(255,160,40,.22), rgba(255,120,20,.06) 60%, transparent); animation: pulse 9s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: .65; } to { opacity: 1; } }
+  .sweep { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: screen;
+    background: linear-gradient(105deg, transparent 40%, rgba(255,214,140,.07) 48%, transparent 56%); background-size: 260% 100%; animation: sweep 11s linear infinite; }
+  @keyframes sweep { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+  .grain { position: fixed; inset: 0; pointer-events: none; opacity: .07;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+  .bars::before, .bars::after { content: ''; position: fixed; left: 0; right: 0; height: 3.2vh; background: #000; z-index: 1; pointer-events: none; }
+  .bars::before { top: 0; } .bars::after { bottom: 0; }
+
+  /* ---------- Aufbau ---------- */
+  .ui { position: fixed; inset: 3.2vh 0; display: grid; grid-template-columns: minmax(380px, 36vw) 1fr; z-index: 2; }
+  .left { padding: 5vh 0 0 6vw; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 18px; animation: in .9s .1s both cubic-bezier(.2,.8,.2,1); }
+  .logo { width: 74px; height: 74px; filter: drop-shadow(0 6px 22px rgba(255,170,30,.35)); }
+  .word { font-family: var(--disp); line-height: .9; }
+  .word .a { font-size: 50px; font-weight: 700; letter-spacing: .14em; }
+  .word .h { font-size: 22px; font-weight: 600; letter-spacing: .62em; color: var(--gold); margin-left: 3px; text-shadow: 0 0 22px rgba(255,170,30,.5); }
+  .tag { white-space: nowrap; margin: 14px 0 4vh; font-size: 12px; letter-spacing: .42em; color: var(--mute); text-transform: uppercase; display: flex; align-items: center; gap: 12px; animation: in .9s .2s both cubic-bezier(.2,.8,.2,1); }
+  .tag::before { content: ''; width: 38px; height: 1px; background: var(--gold); }
+  @keyframes in { from { opacity: 0; transform: translateX(-26px); } to { opacity: 1; transform: none; } }
+
+  /* Hauptmenue: grosse Eintraege mit Goldkante */
+  nav { display: grid; gap: 2px; width: 440px; }
+  nav button { position: relative; display: grid; grid-template-columns: 44px 1fr auto; align-items: center; text-align: left; width: 100%;
+    font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: 0; padding: 10px 18px 10px 0; cursor: pointer; overflow: hidden;
+    opacity: 0; animation: in .7s both cubic-bezier(.2,.8,.2,1); transition: color .2s, padding .25s cubic-bezier(.2,.8,.2,1); }
+  nav button:nth-child(1) { animation-delay: .25s; } nav button:nth-child(2) { animation-delay: .32s; } nav button:nth-child(3) { animation-delay: .39s; }
+  nav button:nth-child(4) { animation-delay: .46s; } nav button:nth-child(5) { animation-delay: .53s; } nav button:nth-child(6) { animation-delay: .6s; }
+  nav button::before { content: ''; position: absolute; inset: 0; z-index: -1; transform: scaleX(0); transform-origin: left;
+    background: linear-gradient(90deg, rgba(255,178,31,.26), rgba(255,178,31,.08) 55%, transparent); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+  nav button::after { content: ''; position: absolute; left: 0; top: 18%; bottom: 18%; width: 3px; background: var(--gold); transform: scaleY(0); transition: transform .25s; box-shadow: 0 0 14px var(--gold); }
+  nav .no { font-family: var(--disp); font-size: 13px; color: var(--mute); letter-spacing: .1em; padding-left: 14px; transition: color .2s; }
+  nav .t { font-family: var(--disp); font-size: 25px; font-weight: 600; letter-spacing: .12em; line-height: 1.1; }
+  nav .t small { display: block; font-family: "Segoe UI", system-ui, sans-serif; font-size: 12.5px; font-weight: 400; letter-spacing: .04em; color: var(--mute); margin-top: 3px; transition: color .2s; }
+  nav .arr { font-size: 22px; color: var(--gold); opacity: 0; transform: translateX(-10px); transition: .25s; }
+  nav button:hover:not(:disabled), nav button:focus-visible:not(:disabled), nav button.on { outline: none; padding-left: 10px; }
+  nav button:hover:not(:disabled)::before, nav button:focus-visible:not(:disabled)::before, nav button.on::before { transform: scaleX(1); }
+  nav button:hover:not(:disabled)::after, nav button:focus-visible:not(:disabled)::after, nav button.on::after { transform: scaleY(1); }
+  nav button:hover:not(:disabled) .no, nav button:focus-visible:not(:disabled) .no, nav button.on .no { color: var(--gold); }
+  nav button:hover:not(:disabled) .arr, nav button:focus-visible:not(:disabled) .arr, nav button.on .arr { opacity: 1; transform: none; }
+  nav button:hover:not(:disabled) small, nav button:focus-visible:not(:disabled) small { color: #d9d2c4; }
+  nav button.main .t { font-size: 38px; font-weight: 700; color: #fff; text-shadow: 0 2px 18px rgba(255,170,30,.35); }
+  nav button.main { padding-top: 12px; padding-bottom: 14px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  nav button:disabled { cursor: default; }
+  nav button:disabled .t { color: #6f6a62; } nav button:disabled small { color: #57524b; }
+  nav button.quit .t { font-size: 20px; color: #c9c2b6; }
+  nav button.quit { margin-top: 6px; border-top: 1px solid var(--line); }
+  .hidden { display: none !important; }
+
+  /* ---------- Rechte Seite: Glaskarte ---------- */
+  .right { display: flex; align-items: flex-end; justify-content: flex-end; padding: 0 5vw 15vh 2vw; }
+  .card { width: 470px; background: var(--glass); backdrop-filter: blur(18px) saturate(1.2); border: 1px solid var(--line);
+    border-radius: 4px; padding: 24px 26px; box-shadow: 0 30px 80px rgba(0,0,0,.55); position: relative; animation: rise .6s both cubic-bezier(.2,.8,.2,1); }
+  .card::before { content: ''; position: absolute; left: 0; top: 0; width: 64px; height: 2px; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  .lbl { font-family: var(--disp); letter-spacing: .32em; font-size: 12px; color: var(--gold); text-transform: uppercase; margin-bottom: 14px; display: flex; justify-content: space-between; }
+  .lbl em { font-style: normal; color: var(--mute); letter-spacing: .12em; }
+  .card h2 { font-family: var(--disp); font-weight: 600; font-size: 26px; letter-spacing: .06em; margin: 0 0 6px; }
+  .card p { margin: 0 0 14px; color: #cfc8bb; font-size: 14px; line-height: 1.5; }
+  .card button { font: inherit; font-family: var(--disp); font-size: 15px; font-weight: 600; letter-spacing: .14em; padding: 12px 16px; border-radius: 3px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: var(--ink); transition: .15s; }
+  .card button small { display: block; font-family: "Segoe UI", system-ui, sans-serif; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--mute); margin-top: 3px; }
+  .card button:hover, .card button:focus-visible { outline: none; border-color: var(--gold); background: rgba(255,178,31,.12); }
+  .card button.main { background: linear-gradient(180deg, #ffc247, #f29a00); color: #1a1100; border: 0; box-shadow: 0 6px 24px rgba(255,160,20,.3); }
+  .card button.main small { color: #4a3300; }
+  .card button.main:hover, .card button.main:focus-visible { filter: brightness(1.08); box-shadow: 0 0 0 3px rgba(255,178,31,.35), 0 6px 24px rgba(255,160,20,.35); }
+  .card button:disabled { opacity: .4; cursor: default; }
+  .btns { display: grid; gap: 10px; } .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .back { width: 100%; margin-top: 4px; }
+  .code { font: 700 58px Consolas, "Cascadia Mono", monospace; letter-spacing: .2em; color: var(--gold); text-shadow: 0 0 26px rgba(255,170,30,.4); margin: 2px 0 6px; }
+  .msg { min-height: 40px; color: #cfc8bb; font-size: 14px; margin-bottom: 14px; line-height: 1.45; }
+  input { font: 600 15px "Segoe UI", system-ui, sans-serif; padding: 10px 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.4); color: var(--ink); outline: none; }
+  input:focus { border-color: var(--gold); }
+  input#codeIn { width: 100%; font: 700 44px Consolas, monospace; letter-spacing: .3em; text-align: center; text-transform: uppercase; padding: 10px; margin-bottom: 12px; color: var(--gold); }
+  .me { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: end; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .me label { display: grid; gap: 6px; font-size: 11px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; }
+  .me .mc { text-align: right; font-size: 11px; letter-spacing: .2em; color: var(--mute); text-transform: uppercase; }
+  .me b { display: block; font: 700 26px Consolas, monospace; letter-spacing: .16em; color: var(--gold); cursor: pointer; margin-top: 4px; text-transform: none; }
+  #frList, #mini { display: grid; gap: 6px; }
+  #frList { max-height: 30vh; overflow: auto; margin-bottom: 12px; }
+  .fr { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 9px 12px; background: rgba(255,255,255,.035); border-left: 2px solid rgba(255,255,255,.08); }
+  .fr .n { font-weight: 600; font-size: 16px; } .fr .s { font-size: 12px; color: var(--mute); margin-top: 2px; }
+  .fr button { font-size: 12px; padding: 8px 11px; } .fr button.x { padding: 8px 10px; color: var(--mute); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #4a4640; vertical-align: 1px; }
+  .dot.online { background: #3ecf6b; box-shadow: 0 0 8px #3ecf6b; } .dot.host { background: var(--gold); box-shadow: 0 0 10px var(--gold); animation: pulse 1.2s infinite alternate; }
+  .add { display: grid; grid-template-columns: minmax(0,1fr) 96px auto; gap: 8px; } .add input { width: 100%; min-width: 0; }
+  .add #addCode { font-family: Consolas, monospace; letter-spacing: .15em; text-transform: uppercase; }
+  .inv { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; padding: 10px 12px; background: rgba(255,178,31,.14); border-left: 3px solid var(--gold); animation: rise .4s both; }
+  .inv b { flex: 1; } .inv button { font-size: 12px; padding: 8px 12px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 16px; }
+  .stats div { background: rgba(8,8,10,.7); padding: 10px 12px; } .stats b { display: block; font-family: var(--disp); font-size: 20px; font-weight: 600; color: var(--ink); }
+  .stats span { font-size: 10.5px; letter-spacing: .18em; color: var(--mute); text-transform: uppercase; }
+  .empty { font-size: 13px; color: var(--mute); line-height: 1.5; }
+
+  /* ---------- Fusszeile ---------- */
+  .foot { position: fixed; left: 6vw; right: 5vw; bottom: calc(3.2vh + 18px); z-index: 2; display: flex; align-items: center; gap: 24px; font-size: 12.5px; color: var(--mute); }
+  .st { display: flex; align-items: center; gap: 12px; min-width: 300px; }
+  .spin { width: 14px; height: 14px; border: 2px solid rgba(255,178,31,.25); border-top-color: var(--gold); border-radius: 50%; animation: spin .8s linear infinite; }
+  .spin.ok { animation: none; border-color: #3ecf6b; background: #3ecf6b; width: 8px; height: 8px; box-shadow: 0 0 8px #3ecf6b; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .status { color: #d7d0c3; letter-spacing: .04em; }
+  .bar { width: 180px; height: 3px; background: rgba(255,255,255,.1); visibility: hidden; } .bar i { display: block; height: 100%; width: 0; background: var(--gold); box-shadow: 0 0 10px var(--gold); transition: width .2s; }
+  .keys { margin-left: auto; display: flex; gap: 18px; align-items: center; }
+  .k { display: inline-block; min-width: 22px; padding: 2px 6px; margin-right: 6px; border: 1px solid rgba(255,255,255,.25); border-radius: 3px; font: 600 11px var(--disp); color: var(--ink); text-align: center; }
+  .k.a { border-radius: 50%; min-width: 20px; padding: 2px 0; border-color: #3ecf6b; color: #3ecf6b; }
+  .info { position: fixed; right: 5vw; top: calc(3.2vh + 22px); z-index: 2; font-size: 12px; color: var(--mute); text-shadow: 0 1px 6px #000; }
+  .info b { color: var(--ink); font-weight: 600; }
+  .ver { color: #6f6a62; }
+</style>
+</head>
+<body class="bars">
+<div class="bg"></div><div class="sun"></div><div class="sweep"></div><div class="shade"></div><div class="grain"></div>
+
+<div class="ui">
+  <div class="left"><div class="zl">
+    <div class="brand"><img src="icon.png" class="logo" alt=""><div class="word"><div class="a">APEX</div><div class="h">HORIZON</div></div></div>
+    <div class="tag">Open World · Online</div>
+    <nav id="btns">
+      <button class="main" id="solo" disabled><span class="no">01</span><span class="t">SPIELEN<small>Allein durch deine Stadt</small></span><span class="arr">›</span></button>
+      <button id="online" disabled><span class="no">02</span><span class="t">FREUNDE EINLADEN<small>Welt öffnen, du bekommst einen Code</small></span><span class="arr">›</span></button>
+      <button id="joinb" disabled><span class="no">03</span><span class="t">BEITRETEN<small>Mit dem Code eines Freundes</small></span><span class="arr">›</span></button>
+      <button id="frb"><span class="no">04</span><span class="t">FREUNDE<small id="frSmall">Deine Freundesliste</small></span><span class="arr">›</span></button>
+      <button id="duo" disabled><span class="no">05</span><span class="t">ZU ZWEIT<small>2 Bildschirme</small></span><span class="arr">›</span></button>
+      <button id="quit" class="quit"><span class="no">✕</span><span class="t">BEENDEN</span><span class="arr">›</span></button>
+    </nav>
+    <button id="retry" class="hidden" style="margin-top:14px;width:min(440px,32vw);font:600 15px var(--disp);letter-spacing:.14em;padding:12px;background:rgba(255,178,31,.15);border:1px solid var(--gold);color:var(--ink);cursor:pointer">ERNEUT VERSUCHEN</button>
+  </div></div>
+
+  <div class="right">
+    <div class="card" id="homeP">
+      <div class="lbl">Freunde <em id="frCount"></em></div>
+      <div id="invBox"></div>
+      <div id="mini"></div>
+      <div class="stats"><div><b id="sVer">…</b><span>Spiel</span></div><div><b id="sOn">0</b><span>Online</span></div><div><b id="sCode">······</b><span>Dein Code</span></div></div>
+    </div>
+
+    <div class="card hidden" id="hostP">
+      <div class="lbl">Online · Welt öffnen</div>
+      <h2>Dein Code für Freunde</h2>
+      <div class="code" id="code">······</div>
+      <div class="msg" id="hostMsg"></div>
+      <div class="btns">
+        <button class="main" id="hostGo">LOSFAHREN<small>Freunde kommen dazu, sobald sie den Code eingeben</small></button>
+        <div class="row"><button id="hostCopy">CODE KOPIEREN</button><button class="back">ZURÜCK</button></div>
+      </div>
+    </div>
+
+    <div class="card hidden" id="frP">
+      <div class="lbl">Freundesliste</div>
+      <div class="me">
+        <label>Dein Name <input id="myName" maxlength="16" placeholder="Name"></label>
+        <div class="mc">Dein Code <b id="myCode" title="Kopieren">······</b></div>
+      </div>
+      <div id="frList"></div>
+      <div class="add">
+        <input id="addName" maxlength="16" placeholder="Name des Freundes">
+        <input id="addCode" maxlength="6" placeholder="CODE">
+        <button id="addGo">HINZUFÜGEN</button>
+      </div>
+      <div class="msg" id="frMsg" style="margin-top:10px"></div>
+      <button class="back">ZURÜCK</button>
+    </div>
+
+    <div class="card hidden" id="joinP">
+      <div class="lbl">Online · Beitreten</div>
+      <h2>Code deines Freundes</h2>
+      <input id="codeIn" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+      <div class="msg" id="joinMsg"></div>
+      <div class="row">
+        <button class="main" id="joinGo">BEITRETEN</button>
+        <button class="back">ZURÜCK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="info"><span id="lan"></span><span id="old" class="hidden">Dein bisheriger Spielstand vom PC wird beim ersten Start übernommen.</span></div>
+<div class="foot">
+  <div class="st"><i class="spin" id="spin"></i><span class="status" id="status">Startet …</span><div class="bar" id="bar"><i id="fill"></i></div></div>
+  <div class="keys"><span><span class="k a">A</span>Auswählen</span><span><span class="k">F11</span>Vollbild</span><span><span class="k">F10</span>Menü im Spiel</span><span class="ver" id="ver"></span></div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const btn = { solo: $('solo'), online: $('online'), duo: $('duo') };
+  btn.solo.onclick = () => window.apex.play('solo');
+  const NAVON = { hostP: 'online', joinP: 'joinb', frP: 'frb' };
+  const show = (id) => { const c = id === 'btns' ? 'homeP' : id;
+    for (const x of ['homeP', 'hostP', 'joinP', 'frP']) $(x).classList.toggle('hidden', x !== c);
+    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.id === NAVON[c])); };
+  btn.online.onclick = () => { show('hostP'); window.apex.host(); setTimeout(() => $('hostGo').focus(), 50); };
+  $('joinb').onclick = () => { show('joinP'); $('joinMsg').textContent = ''; setTimeout(() => $('codeIn').focus(), 50); };
+  document.querySelectorAll('.back').forEach((b) => { b.onclick = () => { show('btns'); btn.solo.focus(); }; });
+  $('hostGo').onclick = () => window.apex.play('online');
+  $('frb').onclick = () => { show('frP'); $('frMsg').textContent = ''; setTimeout(() => (fr.me.name ? $('addName') : $('myName')).focus(), 50); };
+  $('myName').addEventListener('change', () => window.apex.frName($('myName').value));
+  $('myCode').onclick = () => { window.apex.copy($('myCode').textContent); $('frMsg').textContent = 'Dein Code ist kopiert. Schick ihn deinen Freunden, damit sie dich hinzufügen.'; };
+  $('addCode').addEventListener('input', () => { $('addCode').value = $('addCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+  $('addGo').onclick = async () => { const r = await window.apex.frAdd($('addName').value, $('addCode').value); $('frMsg').textContent = r.text; if (r.ok) { $('addName').value = ''; $('addCode').value = ''; } };
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+  const ST = { host: 'Welt offen, du kannst beitreten', online: 'Online', offline: 'Offline', unknown: 'Wird geprüft …' };
+  let fr = { me: {}, list: [], invites: [] };
+  async function joinFriend(code, msgEl) {
+    msgEl.textContent = 'Suche die Welt deines Freundes …';
+    const r = await window.apex.join(code); msgEl.textContent = r.ok ? 'Verbunden, das Spiel startet …' : r.text;
+  }
+  function renderFriends() {
+    if (document.activeElement !== $('myName')) $('myName').value = fr.me.name || '';
+    $('myCode').textContent = fr.me.code || '······';
+    const on = fr.list.filter((f) => f.state === 'host' || f.state === 'online').length;
+    $('frSmall').textContent = fr.list.length ? on + ' von ' + fr.list.length + ' online' : 'Deine Freundesliste';
+    $('frCount').textContent = fr.list.length ? on + ' / ' + fr.list.length + ' online' : '';
+    $('sOn').textContent = on; $('sCode').textContent = fr.me.code || '······';
+    const ord = { host: 0, online: 1, unknown: 2, offline: 3 };
+    const top = fr.list.slice().sort((a, b) => (ord[a.state] ?? 4) - (ord[b.state] ?? 4)).slice(0, 4);
+    $('mini').innerHTML = top.length ? top.map((f) => '<div class="fr"><div><div class="n"><span class="dot ' + f.state + '"></span>' + esc(f.name) + '</div><div class="s">' + ST[f.state] + '</div></div>'
+      + (f.state === 'host' ? '<button class="main" data-mj="' + f.code + '">BEITRETEN</button>' : '<span></span>') + '<span></span></div>').join('')
+      : '<div class="empty">Noch keine Freunde in deiner Liste. Unter <b>FREUNDE</b> fügst du sie mit ihrem Code hinzu.</div>';
+    $('mini').querySelectorAll('[data-mj]').forEach((b) => { b.onclick = () => joinFriend(b.dataset.mj, $('status')); });
+    $('frList').innerHTML = fr.list.length ? fr.list.map((f) => '<div class="fr"><div><div class="n"><span class="dot ' + f.state + '"></span>' + esc(f.name) + '</div><div class="s">' + ST[f.state] + ' · ' + f.code + '</div></div>'
+      + (f.state === 'host' ? '<button class="main" data-join="' + f.code + '">BEITRETEN</button>' : '<button data-inv="' + f.code + '">EINLADEN</button>')
+      + '<button class="x" data-del="' + f.code + '" title="Entfernen">✕</button></div>').join('')
+      : '<div class="s" style="color:#8693a0">Noch keine Freunde. Trag unten Name und Code eines Freundes ein. Seinen Code sieht er in seiner App unter FREUNDE.</div>';
+    $('frList').querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => joinFriend(b.dataset.join, $('frMsg')); });
+    $('frList').querySelectorAll('[data-inv]').forEach((b) => { b.onclick = async () => { const r = await window.apex.frInvite(b.dataset.inv); $('frMsg').textContent = r.text + (r.ok ? ' Tippe danach auf ZURÜCK und SPIELEN oder warte hier.' : ''); }; });
+    $('frList').querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => window.apex.frDel(b.dataset.del); });
+    $('invBox').innerHTML = (fr.invites || []).map((i) => '<div class="inv"><b>' + esc(i.from) + '</b> lädt dich ein <button class="main" data-ij="' + i.code + '">BEITRETEN</button><button data-ix="' + i.code + '">✕</button></div>').join('');
+    $('invBox').querySelectorAll('[data-ij]').forEach((b) => { b.onclick = () => { window.apex.invDel(b.dataset.ij); joinFriend(b.dataset.ij, $('status')); }; });
+    $('invBox').querySelectorAll('[data-ix]').forEach((b) => { b.onclick = () => window.apex.invDel(b.dataset.ix); });
+  }
+  $('hostCopy').onclick = () => { window.apex.copy($('code').textContent); $('hostCopy').textContent = 'KOPIERT'; setTimeout(() => { $('hostCopy').textContent = 'CODE KOPIEREN'; }, 1500); };
+  $('codeIn').addEventListener('input', () => { $('codeIn').value = $('codeIn').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+  $('codeIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinGo').click(); });
+  $('joinGo').onclick = async () => {
+    $('joinGo').disabled = true; $('joinMsg').textContent = 'Suche die Welt deines Freundes …';
+    const r = await window.apex.join($('codeIn').value);
+    $('joinGo').disabled = false; $('joinMsg').textContent = r.ok ? 'Verbunden, das Spiel startet …' : r.text;
+  };
+  btn.duo.onclick = () => window.apex.play('duo');
+  $('retry').onclick = () => window.apex.retry();
+  $('quit').onclick = () => window.apex.quit();
+
+  window.apex.onStatus((s) => {
+    const ready = s.phase === 'ready';
+    btn.solo.disabled = btn.online.disabled = $('joinb').disabled = !ready;
+    if (s.friends) { fr = s.friends; renderFriends(); }
+    if (s.host) { $('code').textContent = s.host.code || '······'; $('hostMsg').textContent = s.host.text || ''; }
+    btn.duo.disabled = !ready || !s.duo;
+    btn.duo.querySelector('small').textContent = s.duo || !ready ? '2 Bildschirme, 2 Controller' : 'Zusatzdatei fehlt noch';
+    $('retry').classList.toggle('hidden', !(s.phase === 'busy' || s.phase === 'error'));
+    $('status').textContent = ready ? 'Bereit' + (s.version ? ' · Spiel-Version ' + s.version : '') : s.text;
+    const loading = s.phase === 'update' && /geladen/.test(s.text);
+    $('bar').style.visibility = loading ? 'visible' : 'hidden';
+    $('fill').style.width = Math.round((s.progress || 0) * 100) + '%';
+    if (loading) $('status').textContent = s.text + ' ' + Math.round((s.progress || 0) * 100) + ' %';
+    $('lan').innerHTML = ready && s.lan && s.lan.length ? 'Freunde im selben WLAN öffnen: <b>' + s.lan[0] + '</b>' : '';
+    $('old').classList.toggle('hidden', !s.oldSave);
+    $('spin').classList.toggle('ok', ready); $('sVer').textContent = s.version || '…';
+    $('ver').textContent = 'App ' + s.appVersion + (s.version ? ' · Spiel ' + s.version : '');
+    if (ready && !$('homeP').classList.contains('hidden') && !document.activeElement.matches('button:not(:disabled)')) btn.solo.focus();
+  });
+
+  // Groesse an die Fensterhoehe anpassen (720p = 1)
+  const fit = () => { const z = Math.max(0.85, Math.min(1.8, Math.min(innerHeight / 720, innerWidth / 1280)));
+    document.querySelectorAll('.zl, .card, .foot > *, .info').forEach((e) => { e.style.zoom = z; }); };
+  addEventListener('resize', fit); fit();
+
+  // Controller: Steuerkreuz/Stick waehlt, A drueckt
+  let last = 0, prevA = false;
+  function pad() {
+    const p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(Boolean);
+    if (p && document.hasFocus()) {
+      const list = [...document.querySelectorAll('button')].filter((b) => !b.disabled && b.offsetParent !== null);
+      const i = list.indexOf(document.activeElement);
+      const y = p.axes[1] || 0, x = p.axes[0] || 0;
+      const down = (p.buttons[13] && p.buttons[13].pressed) || y > 0.6 || (p.buttons[15] && p.buttons[15].pressed) || x > 0.6;
+      const up = (p.buttons[12] && p.buttons[12].pressed) || y < -0.6 || (p.buttons[14] && p.buttons[14].pressed) || x < -0.6;
+      const now = performance.now();
+      if ((down || up) && now - last > 220) { last = now; const n = list[(Math.max(0, i) + (down ? 1 : list.length - 1)) % list.length]; if (n) n.focus(); }
+      const a = !!(p.buttons[0] && p.buttons[0].pressed);
+      if (a && !prevA && document.activeElement && document.activeElement.click) document.activeElement.click();
+      prevA = a;
+    }
+    requestAnimationFrame(pad);
+  }
+  requestAnimationFrame(pad);
+</script>
+</body>
+</html>
