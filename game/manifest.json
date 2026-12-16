@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.105",
- "built": "2026-12-16T19:57:53Z",
+ "version": "1.0.108",
+ "built": "2026-12-16T20:43:17Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16509863,
-   "sha256": "cc68a56e2eb4d1afd5777a0837ff1a233e2f57fbe6e18f1dc9efc7782d4e9f07"
+   "size": 16546895,
+   "sha256": "25a79877c349d6f5e57756bcf6714f992967c16066ee17c3cb904317b51e7beb"
   },
   "apex-server.js": {
    "size": 25619,
@@ -158,6 +158,22 @@
   "mgarage.txt": {
    "size": 98436,
    "sha256": "dacff9b1e481ef25c9e013855891c6fcd234619b5a20bd1d41f1847884468843"
+  },
+  "musik-1.txt": {
+   "size": 4589190,
+   "sha256": "61ba5e77d2b274db609414291eb0608178e53db8e41cada78c601a997a6a9d5c"
+  },
+  "musik-2.txt": {
+   "size": 2306715,
+   "sha256": "6cc4919b1c40160e5422c66b021ed683e67f7bccfde0450c8f78cf7bb3543b55"
+  },
+  "musik-3.txt": {
+   "size": 2308805,
+   "sha256": "e1f8fd8ca06b1995d3467eaf2d1d78023157c0f478840248ca6730fa960d55a8"
+  },
+  "musik-4.txt": {
+   "size": 3499989,
+   "sha256": "85d4a44dbb4da0873b073412bfbca01b972f5762f1cc5361dc3109e2bb5ef0f0"
   },
   "nc-amj.txt": {
    "size": 1273500,
