@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.115 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.117 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -2452,7 +2452,7 @@ function p203Fig(e) {
   if (typeof FIG === 'undefined' || !FIG.npc) return;
   let id = e.fig; if (id === FIG.playerId) id = ['marco', 'mia', 'nina', 'daniel'].find(q => q !== FIG.playerId && FIG.npc[q]);
   const n = id && FIG.npc[id]; if (!n) { if (Object.keys(FIG.npc).length + (FIG.npcFail || 0) >= (FIG.npcAll || 99)) P_.figDone = true; return; }
-  const h = P_.model.scale.x / PERSON_SCALE; try { if (figRig(P_, n.g, n.mn, n.mx, h)) P_.fig = id; } catch (err) { console.error(err); } P_.figDone = true;
+  const h = P_.model.scale.x / PERSON_SCALE; try { if (figRig(P_, n.g, n.mn, n.mx, h)) { P_.fig = id; p227Bar(e); } } catch (err) { console.error(err); } P_.figDone = true;
 }
 function p203People(dt, near, inView) {
   const b = P203.beat, wy = P203.f[2];
@@ -3994,6 +3994,258 @@ function p226StagPose(pd, rig, B) {
   for (const sd of ['L', 'R']) { const sg = p226Side(B, sd), cur = B['Hand' + sd].getWorldPosition(_y6a);
     const T = p226W(pd, rig, sg * 0.62, 1.5, 0.12, _y6b.set(0, 0, 0)); T.lerpVectors(cur, T, 0.85 * k);
     p226Arm(B, sd, T.clone(), _y6c.set(Math.cos(yaw) * sg * 0.5, -0.7, -Math.sin(yaw) * sg * 0.5)); }
+}
+
+// ---------------------------------------------------------------------------
+// p227 (v1.0.115): Kassierer und Verkaeufer tragen Arbeitskleidung passend zum Laden.
+//  Bank: dunkelblaues Sakko, weisses Hemd, Krawatte, goldenes Namensschild. Supermarkt: gruenes Polo + Latzschuerze.
+//  Tankstellen-Shop: rotes Polo. Burger Drive: rotes Polo, Schuerze, Kappe. Café: schwarzes Shirt + braune Latzschuerze.
+//  Restaurant: weisses Hemd, schwarze Weste, Fliege, lange Bistro-Schuerze. Technik: blaues Polo. Mode: ganz in Schwarz.
+//  Waffenladen: olivgruenes Hemd, Weste. Polizeiwache bleibt wie bisher (Polizisten). Club: Barkeeperin mit Weste + Fliege.
+//  Technik: die Figur behaelt ihr Modell; ein eigener Shader faerbt Kleidung um (Knochen-Gewichte + Ruhelage sagen, was Oberteil,
+//  Aermel, Hose, Schuhe ist; Haut- und Haar-Maske aus der Rauheits-Karte von p212 bleibt frei). Falten bleiben (Textur-Feinanteil,
+//  Normal-Map). Je Figur und Kleidung EIN Material (einmal erzeugt, gemeinsames Shader-Programm, nur andere Werte) -> kein Ruckeln.
+//  Kappe = kleines Mesh am Kopf-Knochen. Debug: __apexDebug.P227 (on=false -> alte Kleidung bei neu zugeteilten Figuren).
+// ---------------------------------------------------------------------------
+const P227 = { on: true, toggle: (on) => p227Toggle(on), n: 0, err: '', mats: new Map(), caps: new Map(),
+  // Figuren fuer Verkaeufer (Haare/Haut werden ueber die Masken freigelassen); je Ladentyp eine Mischung
+  figs: ['marco', 'daniel', 'kevin', 'nina', 'sophie', 'lena', 'mia'],
+  // c: Farben (sRGB). top = Oberteil/Sakko, shirt = Hemd unter dem Sakko/Weste, tie = Krawatte/Fliege, pants, shoe, apron, badge, logo
+  // f: [Stil (0 Polo/Shirt, 1 Sakko mit V, 2 Weste ueber Hemd), lange Aermel, Schuerze (0 keine, 1 Hueft, 2 Latz, 3 lang), Krawatte (0, 1 lang, 2 Fliege)]
+  // g: [Namensschild, Logo links, Kragen, Kappe]
+  outfits: {
+    BANK: { c: { top: '#1d2a44', shirt: '#eef0f2', tie: '#8c1c22', pants: '#1a2232', shoe: '#0f0f10', apron: '#000000', badge: '#d4b058', logo: '#d4b058' }, f: [1, 1, 0, 1], g: [1, 0, 1, 0] },
+    MARKT: { c: { top: '#2f7d46', shirt: '#2f7d46', tie: '#000000', pants: '#1d1f24', shoe: '#141414', apron: '#24573a', badge: '#f2f2f0', logo: '#f5d23a' }, f: [0, 0, 2, 0], g: [1, 1, 1, 0] },
+    TANK: { c: { top: '#c22d24', shirt: '#c22d24', tie: '#000000', pants: '#22252b', shoe: '#141414', apron: '#000000', badge: '#f2f2f0', logo: '#ffffff' }, f: [0, 0, 0, 0], g: [1, 1, 1, 0] },
+    BURGER: { c: { top: '#c8231c', shirt: '#c8231c', tie: '#000000', pants: '#1c1c1f', shoe: '#121212', apron: '#2a2a2c', badge: '#ffd23a', logo: '#ffd23a', cap: '#c8231c', cap2: '#ffd23a' }, f: [0, 0, 1, 0], g: [1, 1, 1, 1] },
+    CAFÉ: { c: { top: '#1c1c1e', shirt: '#1c1c1e', tie: '#000000', pants: '#1c1c1e', shoe: '#121212', apron: '#7a5233', badge: '#e9dfc9', logo: '#e9dfc9' }, f: [0, 1, 2, 0], g: [1, 0, 1, 0] },
+    RESTAURANT: { c: { top: '#151517', shirt: '#f1f1ef', tie: '#151517', pants: '#151517', shoe: '#0d0d0d', apron: '#141416', badge: '#d4b058', logo: '#d4b058' }, f: [2, 1, 3, 2], g: [1, 0, 1, 0] },
+    TECHNIK: { c: { top: '#1f4f9a', shirt: '#1f4f9a', tie: '#000000', pants: '#22252b', shoe: '#141414', apron: '#000000', badge: '#f2f2f0', logo: '#ffffff' }, f: [0, 0, 0, 0], g: [1, 1, 1, 0] },
+    MODE: { c: { top: '#141416', shirt: '#141416', tie: '#000000', pants: '#141416', shoe: '#0d0d0d', apron: '#000000', badge: '#d9d9d9', logo: '#d9d9d9' }, f: [0, 1, 0, 0], g: [1, 0, 0, 0] },
+    WAFFEN: { c: { top: '#4b5233', shirt: '#4b5233', tie: '#000000', pants: '#3a3428', shoe: '#2a2118', apron: '#000000', badge: '#c9b88a', logo: '#c9b88a' }, f: [0, 1, 0, 0], g: [1, 1, 1, 0], vest: '#2b2b26' },
+    BAR: { c: { top: '#121214', shirt: '#f1f1ef', tie: '#121214', pants: '#121214', shoe: '#0d0d0d', apron: '#000000', badge: '#d4b058', logo: '#d4b058' }, f: [2, 1, 0, 2], g: [0, 0, 1, 0] },
+  },
+};
+// Knochen -> Gruppe (0 Rumpf, 1 Hand, 2 Kopf/Hals/Haar, 3 Unterarm, 4 Oberarm, 5 Bein, 6 Fuss)
+const P227_GRP = { Hips: 0, Spine: 0, Chest: 0, Neck: 2, Head: 2, Hair1: 2, Hair2: 2, Hair3: 2, HandL: 1, HandR: 1, LowerArmL: 3, LowerArmR: 3, UpperArmL: 4, UpperArmR: 4,
+  UpperLegL: 5, UpperLegR: 5, LowerLegL: 5, LowerLegR: 5, FootL: 6, FootR: 6 };
+function p227Shader(sh, U) {
+  let v = sh.vertexShader, f = sh.fragmentShader;
+  if (v.indexOf('#include <skinning_pars_vertex>') < 0 || v.indexOf('#include <begin_vertex>') < 0 || f.indexOf('#include <map_fragment>') < 0) return;
+  Object.assign(sh.uniforms, U);
+  v = v.replace('#include <skinning_pars_vertex>', `#include <skinning_pars_vertex>
+uniform float p227Gm[ 24 ];
+varying vec3 vP227P;
+varying vec3 vP227N;
+varying vec4 vP227A;
+varying vec3 vP227B;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+	vP227P = position; vP227N = normal; vP227A = vec4( 0.0 ); vP227B = vec3( 0.0 );
+#ifdef USE_SKINNING
+	for ( int i = 0; i < 4; i ++ ) {
+		float w = i == 0 ? skinWeight.x : i == 1 ? skinWeight.y : i == 2 ? skinWeight.z : skinWeight.w;
+		float j = i == 0 ? skinIndex.x : i == 1 ? skinIndex.y : i == 2 ? skinIndex.z : skinIndex.w;
+		float gm = p227Gm[ int( j + 0.5 ) ];
+		vP227A += w * vec4( step( abs( gm - 1.0 ), 0.5 ), step( abs( gm - 2.0 ), 0.5 ), step( abs( gm - 3.0 ), 0.5 ), step( abs( gm - 4.0 ), 0.5 ) );
+		vP227B += w * vec3( step( abs( gm - 5.0 ), 0.5 ), step( abs( gm - 6.0 ), 0.5 ), step( abs( gm ), 0.5 ) );
+	}
+#endif`);
+  f = f.replace('#include <packing>', `#include <packing>
+uniform vec4 p227L;
+uniform vec4 p227F;
+uniform vec4 p227G;
+uniform vec4 p227W;
+uniform vec3 p227Top;
+uniform vec3 p227Shirt;
+uniform vec3 p227Tie;
+uniform vec3 p227Pants;
+uniform vec3 p227Shoe;
+uniform vec3 p227Apron;
+uniform vec3 p227Badge;
+uniform vec3 p227Logo;
+varying vec3 vP227P;
+varying vec3 vP227N;
+varying vec4 vP227A;
+varying vec3 vP227B;
+float p227Box( vec2 p, vec2 a, vec2 b, float e ) { vec2 q = smoothstep( a - e, a + e, p ) * ( 1.0 - smoothstep( b - e, b + e, p ) ); return q.x * q.y; }`).replace('#include <map_fragment>', `#include <map_fragment>
+	if ( p227F.x >= 0.0 ) {
+		vec3 P = vP227P; vec3 N = normalize( vP227N );
+		float hand = smoothstep( 0.35, 0.65, vP227A.x ), head = smoothstep( 0.3, 0.6, vP227A.y ), lowA = vP227A.z, upA = vP227A.w;
+		float leg = vP227B.x, foot = smoothstep( 0.35, 0.65, vP227B.y );
+		float sk = 0.0, hr = 0.0;
+#ifdef USE_ROUGHNESSMAP
+		vec4 p227r = texture2D( roughnessMap, vUv ); sk = smoothstep( 0.3, 0.7, p227r.r ); hr = smoothstep( 0.3, 0.7, p227r.b );
+#endif
+		// Falten / Naehte: Feinanteil der Original-Textur (gegen ihren unscharfen Mittelwert)
+		float lum = dot( diffuseColor.rgb, vec3( 0.3, 0.55, 0.15 ) );
+		float det = 1.0;
+#ifdef USE_MAP
+		vec3 p227m = mapTexelToLinear( texture2D( map, vUv, 3.5 ) ).rgb; float lm = dot( p227m, vec3( 0.3, 0.55, 0.15 ) );
+		det = clamp( pow( ( lum + 0.02 ) / ( lm + 0.02 ), 0.55 ), 0.72, 1.22 );
+#endif
+		float front = smoothstep( 0.15, 0.45, N.z );
+		float waist = smoothstep( p227L.x - 0.012, p227L.x + 0.012, P.y );   // 1 ueber dem Guertel
+		float body = ( 1.0 - head ) * ( 1.0 - hand * max( sk, 0.15 ) ) * ( 1.0 - hr );
+		// Oberteil: Rumpf ueber dem Guertel + Oberarme (+ Unterarme bei langen Aermeln); Haut dort wird mit bedeckt
+		// Unterarme: lange Aermel decken alles, sonst nur Stoff (nackte Unterarme bleiben Haut)
+		float sleeve = 1.0 - smoothstep( 0.35, 0.6, lowA + upA ) * ( p227F.y > 0.5 ? 0.0 : sk );
+		float armW = smoothstep( 0.3, 0.6, lowA + upA + vP227A.x );
+		float top = body * max( waist, armW ) * ( 1.0 - smoothstep( 0.4, 0.7, leg ) ) * ( 1.0 - foot ) * sleeve;
+		top *= 1.0 - smoothstep( p227L.y - 0.075, p227L.y - 0.045, P.y ) * sk * ( 1.0 - smoothstep( 0.3, 0.6, lowA + upA ) );   // Haut am Hals bleibt Haut
+		// Kragen / Kapuze: Stoff am Hals (keine Haut) bekommt Kragenfarbe
+		float neckc = ( 1.0 - sk ) * ( 1.0 - hand ) * ( 1.0 - hr ) * smoothstep( 0.3, 0.6, vP227A.y ) * step( P.y, p227L.y + mix( 0.16, 0.035, front ) ) * ( 1.0 - smoothstep( 0.4, 0.7, vP227A.y ) * step( p227L.y + 0.09, P.y ) );
+		top *= 1.0 - smoothstep( p227L.y - 0.01, p227L.y + 0.015, P.y ) * ( 1.0 - lowA - upA ) * max( sk, front );   // Hals frei
+		// Unterteil: Hose/Rock (Haut der Beine bleibt Haut), Schuhe
+		float bot = body * ( 1.0 - waist ) * ( 1.0 - foot ) * ( 1.0 - sk ) * ( 1.0 - armW );
+		float shoe = foot * ( 1.0 - sk ) * ( 1.0 - hr );
+		vec3 col = p227Top;
+		float torso = 1.0 - smoothstep( 0.3, 0.6, lowA + upA );
+		float ax = abs( P.x - p227W.x );
+		float ny = p227L.y;   // Halsansatz
+		// Stil 1 Sakko: V-Ausschnitt mit Hemd + Krawatte; Stil 2 Weste: Aermel = Hemd, vorne V
+		if ( p227F.x > 0.5 ) {
+			float vt = p227L.z - 0.08;   // V endet unter der Brust
+			float vw = mix( 0.0, p227F.x > 1.5 ? 0.075 : 0.085, clamp( ( P.y - vt ) / max( ny - vt, 0.01 ), 0.0, 1.0 ) );
+			float vee = torso * front * ( 1.0 - smoothstep( vw - 0.006, vw + 0.006, ax ) ) * smoothstep( vt - 0.005, vt + 0.005, P.y );
+			if ( p227F.x > 1.5 ) col = mix( p227Shirt, p227Top, torso );   // Weste ohne Aermel
+			col = mix( col, p227Shirt, vee );
+			if ( p227F.w > 1.5 ) {   // Fliege am Kragen
+				float bw = 0.035 * ( 0.55 + 0.45 * smoothstep( 0.0, 0.035, ax ) );
+				col = mix( col, p227Tie, front * torso * p227Box( vec2( ax, P.y ), vec2( -1.0, ny - 0.035 ), vec2( 0.04, ny - 0.035 + bw ), 0.004 ) );
+			} else if ( p227F.w > 0.5 ) {   // Krawatte
+				float tw = mix( 0.013, 0.022, smoothstep( ny - 0.03, vt + 0.02, ny - ( P.y - vt ) ) );
+				col = mix( col, p227Tie, vee * ( 1.0 - smoothstep( tw - 0.004, tw + 0.004, ax ) ) * ( 1.0 - smoothstep( ny - 0.04, ny - 0.02, P.y ) * 0.0 ) );
+				col = mix( col, p227Tie * 0.8, front * torso * p227Box( vec2( ax, P.y ), vec2( -1.0, ny - 0.045 ), vec2( 0.017, ny - 0.012 ), 0.003 ) );   // Knoten
+			}
+			// Knoepfe am Sakko
+			if ( p227F.x < 1.5 ) { float by = mod( P.y - vt + 0.06, 0.07 ); col = mix( col, p227Top * 0.45, front * torso * step( P.y, vt ) * step( p227L.x + 0.02, P.y ) * ( 1.0 - smoothstep( 0.005, 0.009, length( vec2( ax, by - 0.035 ) ) ) ) ); }
+		}
+		// Polo-Kragen: dunklerer Rand am Hals
+		if ( p227G.z > 0.5 && p227F.x < 0.5 ) col = mix( col, col * 0.62, torso * smoothstep( ny - 0.05, ny - 0.03, P.y ) * ( 1.0 - smoothstep( 0.075, 0.09, ax ) * front ) );
+		// Schuerzen
+		float apr = 0.0;
+		if ( p227F.z > 0.5 ) {
+			float ay0 = p227F.z > 2.5 ? p227L.w - 0.5 : p227L.w - 0.25;   // Unterkante (relativ zur Knie-Hoehe unten)
+			ay0 = p227F.z > 2.5 ? -0.62 : -0.36;
+			float ay1 = p227F.z > 1.5 && p227F.z < 2.5 ? p227L.z + 0.03 : p227L.x + 0.015;
+			float aw = P.y > p227L.x ? 0.095 : 0.15;
+			apr = front * body * ( 1.0 - foot ) * ( 1.0 - lowA - upA ) * p227Box( vec2( ax, P.y ), vec2( -1.0, ay0 ), vec2( aw, ay1 ), 0.006 );
+			apr *= 1.0 - sk * ( 1.0 - waist );
+			// Halsband der Latzschuerze
+			if ( p227F.z > 1.5 && p227F.z < 2.5 ) apr = max( apr, torso * body * p227Box( vec2( ax, P.y ), vec2( 0.075, ay1 - 0.01 ), vec2( 0.1, ny ), 0.004 ) );
+		}
+		// Namensschild (rechte Brustseite der Figur = -x) und Logo (linke Seite = +x)
+		float bx = P.x - p227W.x;
+		float badge = p227G.x > 0.5 ? front * torso * ( 1.0 - apr ) * p227Box( vec2( bx, P.y ), vec2( -0.125, p227L.z - 0.012 ), vec2( -0.06, p227L.z + 0.012 ), 0.002 ) : 0.0;
+		float logo = p227G.y > 0.5 ? front * torso * ( 1.0 - smoothstep( 0.017, 0.021, length( vec2( bx - 0.09, P.y - p227L.z - 0.005 ) ) ) ) : 0.0;
+		vec3 low = p227Pants;
+		vec3 c = col;
+		c = mix( c, p227Apron, apr );
+		c = mix( c, p227Badge, badge * 0.95 );
+		c = mix( c, p227Logo, logo * ( 1.0 - apr ) );
+		vec3 lowc = mix( low, p227Apron, apr );
+		float k = p227W.y;
+		vec3 colc = p227F.x > 0.5 ? p227Shirt : p227Top * ( p227G.z > 0.5 ? 0.62 : 1.0 );
+		diffuseColor.rgb = mix( diffuseColor.rgb, colc * det, neckc * k );
+		diffuseColor.rgb = mix( diffuseColor.rgb, c * det, top * k );
+		diffuseColor.rgb = mix( diffuseColor.rgb, lowc * det, bot * k );
+		diffuseColor.rgb = mix( diffuseColor.rgb, p227Shoe * clamp( det, 0.8, 1.25 ), shoe * k );
+		diffuseColor.rgb = mix( diffuseColor.rgb, p227Apron * det, apr * sk * ( 1.0 - waist ) * k );
+		if ( p227W.z > 0.5 ) diffuseColor.rgb = p227W.z < 1.5 ? vec3( front, apr, 0.0 ) : vec3( top, bot, armW );
+	}`);
+  sh.vertexShader = v; sh.fragmentShader = f;
+}
+const _p227c = new THREE.Color();
+function p227Lin(hex) { return _p227c.set(hex).convertSRGBToLinear().clone(); }
+// Landmarken einer Figur in der Ruhelage (Mesh-Raum): Guertel, Halsansatz, Brust (Namensschild), Ellbogen; Mitte x
+function p227Land(mesh) {
+  if (mesh.userData.p227L) return mesh.userData.p227L;
+  const sk = mesh.skeleton, pos = {}; const M = new THREE.Matrix4();
+  sk.bones.forEach((b, i) => { M.copy(sk.boneInverses[i]).invert(); pos[b.name] = new THREE.Vector3().setFromMatrixPosition(M); });
+  const y = n => pos[n] ? pos[n].y : 0, hips = y('Hips'), spine = y('Spine'), neck = y('Neck'), chest = y('Chest');
+  const L = { waist: hips + 0.62 * (spine - hips), neck: neck - 0.035, chest: chest + 0.52 * (neck - chest), elbow: y('LowerArmL'), cx: pos.Chest ? pos.Chest.x : 0 };
+  mesh.userData.p227L = L; return L;
+}
+function p227Mat(mesh, key) {   // Material fuer (Figur-Material, Kleidung); einmal je Paar
+  const m0 = mesh.material, O = P227.outfits[key]; if (!m0 || !O || !mesh.isSkinnedMesh) return null;
+  const id = m0.uuid + '|' + key; let m = P227.mats.get(id); if (m) return m;
+  const L = p227Land(mesh), gm = new Array(24).fill(0);
+  mesh.skeleton.bones.forEach((b, i) => { if (i < 24) gm[i] = P227_GRP[b.name] !== undefined ? P227_GRP[b.name] : 0; });
+  m = m0.clone(); m.userData = Object.assign({}, m0.userData, { p227: key });
+  const C = O.c, U = { p227Gm: { value: gm }, p227L: { value: new THREE.Vector4(L.waist, L.neck, L.chest, L.elbow) }, p227F: { value: new THREE.Vector4(...O.f) },
+    p227G: { value: new THREE.Vector4(...O.g) }, p227W: { value: new THREE.Vector4(L.cx, 1, 0, 0) },
+    p227Top: { value: p227Lin(C.top) }, p227Shirt: { value: p227Lin(C.shirt) }, p227Tie: { value: p227Lin(C.tie) }, p227Pants: { value: p227Lin(C.pants) },
+    p227Shoe: { value: p227Lin(C.shoe) }, p227Apron: { value: p227Lin(C.apron) }, p227Badge: { value: p227Lin(C.badge) }, p227Logo: { value: p227Lin(C.logo) } };
+  m.userData.p227U = U;
+  const prev = m0.onBeforeCompile, pk = m0.customProgramCacheKey, own = Object.prototype.hasOwnProperty.call(m0, 'onBeforeCompile');
+  m.onBeforeCompile = function (sh, r) { if (own && prev) prev.call(this, sh, r); try { p227Shader(sh, U); } catch (e) { P227.err = String(e); } };
+  m.customProgramCacheKey = function () { return (pk ? pk.call(this) : '') + '|p227'; };
+  m.needsUpdate = true; P227.mats.set(id, m); P227.n++;
+  return m;
+}
+// Kappe (Burger): Halbkugel + Schirm am Kopf-Knochen, Groesse aus den Kopf-Vertices der Ruhelage
+function p227Cap(mesh, O) {
+  const sk = mesh.skeleton, hi = sk.bones.findIndex(b => b.name === 'Head'); if (hi < 0) return null;
+  let box = mesh.userData.p227HB;
+  if (!box) {
+    const g = mesh.geometry, P = g.attributes.position, J = g.attributes.skinIndex, Wt = g.attributes.skinWeight; box = new THREE.Box3();
+    let top = -1e9; for (let i = 0; i < P.count; i++) if (P.getY(i) > top) top = P.getY(i);
+    for (let i = 0; i < P.count; i++) { if (P.getY(i) < top - 0.14) continue; const jj = [J.getX(i), J.getY(i), J.getZ(i), J.getW(i)], ww = [Wt.getX(i), Wt.getY(i), Wt.getZ(i), Wt.getW(i)]; let w = 0; for (let k = 0; k < 4; k++) if (jj[k] === hi) w += ww[k];
+      if (w > 0.5) box.expandByPoint(new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i))); }
+    mesh.userData.p227HB = box;
+  }
+  if (box.isEmpty()) return null;
+  const key = 'cap' + mesh.geometry.uuid; let geo = P227.caps.get(key);
+  if (!geo) {
+    const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+    const rx = s.x * 0.58, rz = s.z * 0.56, ry = 0.1, y0 = box.max.y - 0.088;
+    const dome = new THREE.SphereGeometry(1, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2); dome.scale(rx, ry, rz); dome.translate(c.x, y0, c.z - s.z * 0.02);
+    const brim = new THREE.CylinderGeometry(1, 1, 0.01, 24, 1, false, -Math.PI / 2, Math.PI); brim.scale(rx * 0.9, 1, rz * 0.75); brim.rotateX(-0.12); brim.translate(c.x, y0 + 0.004, c.z + rz * 0.45);
+    geo = { dome, brim }; P227.caps.set(key, geo);
+  }
+  if (!P227.capM) P227.capM = {};
+  const cm = col => P227.capM[col] || (P227.capM[col] = new THREE.MeshStandardMaterial({ color: new THREE.Color(col).convertSRGBToLinear(), roughness: 0.8, metalness: 0 }));
+  const grp = new THREE.Group(), d = new THREE.Mesh(geo.dome, cm(O.c.cap)), b = new THREE.Mesh(geo.brim, cm(O.c.cap2 || O.c.cap));
+  d.castShadow = b.castShadow = true; grp.add(d, b);
+  // Ruhelage-Punkte -> Kopf-Knochen-Raum (wie beim Skinning: boneInverse * bindMatrix)
+  const bone = sk.bones[hi]; grp.matrixAutoUpdate = false; grp.matrix.copy(sk.boneInverses[hi]).multiply(mesh.bindMatrix);
+  bone.add(grp); grp.userData.p227cap = 1;
+  return grp;
+}
+// Figur einkleiden (alle Meshes des Rigs); key = Kleidung
+function p227Dress(rig, key) {
+  if (!rig || !rig.scene || !P227.outfits[key]) return false;
+  let ok = false;
+  rig.scene.traverse(o => { if (o.isSkinnedMesh && o.material && !o.userData.p227) { const m = p227Mat(o, key); if (m) { o.userData.p227m0 = o.material; o.material = m; o.userData.p227 = key; ok = true; } } });
+  if (ok && P227.outfits[key].g[3]) { let sm = null; rig.scene.traverse(o => { if (!sm && o.isSkinnedMesh) sm = o; }); if (sm) try { p227Cap(sm, P227.outfits[key]); } catch (e) { P227.err = String(e); } }
+  return ok;
+}
+function p227Toggle(on) {   // Debug: Arbeitskleidung an/aus fuer alle eingekleideten Figuren (Vergleich)
+  if (!city) return 0; let n = 0;
+  city.group.traverse(o => { if (o.isSkinnedMesh && o.userData.p227m0) { const m = P227.mats.get(o.userData.p227m0.uuid + '|' + o.userData.p227); o.material = on ? m : o.userData.p227m0; n++; } if (o.userData.p227cap) o.visible = on; });
+  return n;
+}
+// --- Spiel: Verkaeufer/in je Laden einkleiden (aus figTick, statt zufaelliger Passanten-Figur) ---
+function p227Key(sh) {
+  if (!sh) return null;
+  if (sh.type === 'MARKT') return /tank/i.test(sh.title || '') ? 'TANK' : 'MARKT';
+  return P227.outfits[sh.type] ? sh.type : null;   // WACHE (Polizei) und Unbekanntes bleiben wie bisher
+}
+function p227Clerk(pd) {
+  if (!P227.on || !pd.clerk || !city || !city.shops) return false;
+  const P_ = pd.person; if (!P_ || P_.figDone || !P_.model) return false;
+  const i = city.shops.findIndex(s => s.clerkPd === pd), sh = city.shops[i], key = p227Key(sh); if (!key) return false;
+  if (Object.keys(FIG.npc).length + (FIG.npcFail || 0) < (FIG.npcAll || 99)) return true;   // warten bis alle Figuren geladen sind
+  const cap = P227.outfits[key].g[3], L = P227.figs.filter(id => FIG.npc[id] && id !== FIG.playerId && !(cap && id === 'kevin'));
+  if (!L.length) return false;
+  const id = L[(i * 5 + 2) % L.length], e = FIG.npc[id], h = P_.model.scale.x / PERSON_SCALE;
+  let rig = null; try { rig = figRig(P_, e.g, e.mn, e.mx, h); } catch (err) { P227.err = String(err); }
+  P_.figDone = true; if (!rig) return true;
+  P_.fig = id; P_.p227 = key; try { p227Dress(rig, key); } catch (err) { P227.err = String(err); }
+  if (sh.title === 'Supermarkt') P_.root.rotation.y = sh.clerk.yaw + Math.PI / 2;   // Kassiererin steht seitlich am Kassenband und schaut zur Kundschaft
+  return true;
+}
+function p227Bar(e) {   // Club: Barkeeperin mit Weste und Fliege
+  if (P227.on && e && e.role === 'bar' && e.person && e.person.heroRig && !e.person.p227) { e.person.p227 = 'BAR'; try { p227Dress(e.person.heroRig, 'BAR'); } catch (err) { P227.err = String(err); } }
 }
 
 function p190Pass(mat, target) { P190.fsq.material = mat; renderer.setRenderTarget(target); renderer.render(P190.fsc, P190.fcam); }
@@ -7543,7 +7795,7 @@ function figTick(dt) {
   if (mapId !== 'city' || !city || !PEOPLE.length) return;
   figLoadNpcs();
   FIG.scanT -= dt; if (FIG.scanT > 0) return; FIG.scanT = 0.5;
-  for (const pd of city.peds.peds) { figAssign(pd.person, !!(OFF.pool && OFF.pool.includes(pd)) || (pd.clerk && p174CopClerk(pd)), !!pd.cop);
+  for (const pd of city.peds.peds) { if (pd.clerk && p227Clerk(pd)) continue; figAssign(pd.person, !!(OFF.pool && OFF.pool.includes(pd)) || (pd.clerk && p174CopClerk(pd)), !!pd.cop);
     if (pd.person.fig && !pd.figV) { pd.figV = 1; const c = FIG_LIST.find(q => q.id === pd.person.fig); if (c && c.slow && pd.v) pd.v *= c.slow; } }   // Oma geht langsamer
   for (const r of THEFT.pool) figAssign(r.person, false, true);
   if (WORK.cust) figAssign(WORK.cust.person, false);
@@ -21018,7 +21270,7 @@ function ncTick(dt) {
   if (GARAGE.cur && NC.by[GARAGE.cur] && !CARS[GARAGE.cur]) ncEnsure(GARAGE.cur);   // eigenes neues Auto nach dem Laden
   ncDispTick(dt); tdTick(dt); ncCabTick();
 }
-window.__apexDebug = { P226, P214, P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
+window.__apexDebug = { P227, P226, P214, P212, p212Hair, P211, P210, p210Self, p210Blobs, P209, P206, p206Scan, P207, p207All, P205, p205Refl, P204, p204Weather, P203, p203S, P199, p199Loco, P201, p201S, p201EvStart, p201Panel, p201Xp, P200, P198, p198Gas, p198Scan, P197, p197Setup, P196, P191, p191Loco, p191Solve, P195, p195Hi, p195RainNow, P178, p178GunsApply, p178Tex, P192, p192Ride, p192BarSplit, P193, p193Build, p193Steal, p193Toggle, p193Tick, p193Cand, P190, p190Render, p190Gfx, P187, P186, TK, TK_DEF, TK_P, tkTick, tkEnter, tkExit, tkNear, tkFire, tkDestroy, tkRespawn, JT, jtTick, jtRay, jtNear, NC, TD, ncEnsure, tdStart, tdEnd, ncCard, RB, rbFind, rbCarTick, HG, hgTick, hgRay, UF, ufGap, ufHit, ufTick, ufDeath, ufFindBed, ufFindBedBox, ufWake, P174, P174L, p174Tick, ZOO, OFF, FIG_LIST, P181, p181BuildInterior, CF, cfTick, PFL, pflOwnRay, AUC, aucStart, aucItems, P173, p173CutDoor, p173Door, GLS, glsShot, glsCarHit, FIG, figSetPlayer, SWIM, TRN, p170Water, PZ, pzStart, NBW, VX, VC, SP, nbLabel, vcOpen, vxGround, vxFootBlocked, VINT, TW, KEL, kelGo, twCall, towerZone, kelZone, kelVault, houseTradeIn, __ev: (c) => eval(c), houseNear, buyHouse, ownHouse, groundAt, MONEY, knockedOut, AUR, aurGround, aurG, susp, RN, TR, trOptions, trTurnPath, rnPaved, rnNear, rnNodeAt, groundTerr, walkAt, terrH, flatZone, rnRoute, computeRoute, citySpawn, st, camera, renderer, scene, getCity: () => city, physicsStep, input, P, W, foot, toggleDoor, SET, isOnFoot: () => onFoot, GUN, attack, switchWeapon, getCrates: () => crates, get AIM() { return AIM; }, QUAL, MONEY, JOB, DMG, ROB, WRECKS, ROUTE, GARAGE, citySatellite, sunL: () => sun, OFF, THEFT, theftCandidate, stealCar, doorLabel, spawnOfficers, POL: () => city.policeCars, selectCar, getCurCar: () => curCar, dealerLabel, dealerAction, setWaypoint, applyDent, setRefuel: (v) => { refueling = v; }, WEAPONS, wpnData, buyWeapon, buyAmmo, openGunShop, inGunShop, inMarket, buyMarket, MARKET_MODEL, PAD_ACTIONS, padBtn, PADMAP, assignPad, NITRO, updateDoors, getHome: () => HOME, liftRequest, homeLabel, HOUSES, houseLabel, houseAction, buyHouse, houseOwned, knockedOut, inBank, bankMove, bankCard, getSave: () => SAVE.data, fuelReady, isRefueling: () => refueling, buyCar, GARAGE_V: GARAGE, input, keysDbg: () => keys, DN, setDayClock, PLUNGE, RESPAWN, breakProp, getSimTime: () => simTime, HERO, getWalker: () => walker, getWalkerPerson: () => walkerPerson, WANTED, addCrime, wantedStars, busted, SNEAK, RIDE, carAt, toggleSneak, BOAT, VESSELS, getHarb: () => HARB, boatWater, MP, mpConnect, mpSendChat, mpCarNear, mpRideExit, doorLabelDbg: () => doorLabel(), getCarMesh: () => car, BLOCK_MODEL, MODELS, SEATS, CHAIR, seatNear, sitDown, standUp, CAFE_MODEL, WORK, workStart, workEnd, workSell, workAction, mpWorker, peerShopAt, buyFromPeer, invCount, wpnSilencer, wpnColor, wpnLook, gunMesh, renderWeaponUi, wpnLoad, BUS_STOPS, COUNTRY, countryOffroad, BEACH, beachH, funds, pay, canCard, mpTransfer, invAdd, PLANE, AIR, MIL, planeEnter, planeExit, nearPlane, HELI, HL, heliEnter, heliExit, nearHeli, CRASH, GASX, crashStage, explodeCar, explodeGas, startCarFire, getDMG: () => DMG, FUEL, fuelTowOffer, openFuelTow, getTank: () => TANK_L, MOTO, useItem, renderInvBar, FOOD, openPaint, setPaint, paintOf, PAINTUI, CARS, getCurCarId: () => curCar, PORT, portSurf, updateBridge, QUAD, GAR, ownHouse, HOUSES_DBG: () => HOUSES, ZOO, JUNGLE, jungleH, VILLAS, houseByLot, villaLocal, floorAt, XP, xpGround, groundAt, TUNE, tuneOf, applyTune, openTune, inTuneShop, inPaintShop };   // nur fuer automatische Tests
 // ---------------------------------------------------------------------------
 // Controller (Gamepad API, Standard-Belegung: Xbox-/PlayStation-Controller am PC oder Handy)
 // Auto: linker Stick lenken, RT Gas, LT Bremse, A aus-/einsteigen, X tanken, Y Kamera, Steuerkreuz hoch = zuruecksetzen
@@ -22909,6 +23161,315 @@ function p222Build() {
 }
 { const _t = msnTick; msnTick = function (dt) { _t(dt); try { p222Build(); P222.t += dt; P222.U.uT.value = P222.t; const p = msnPos(); p222SwampTick(dt, p[0], p[1]); } catch (e) { if (!P222.err) P222.err = 'tick ' + String(e && e.stack || e).slice(0, 300); } }; }
 try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apexDebug, { P222 }); } catch (e) {}
+
+// ---- p223-combat.js (v1.0.117) ----
+// Deckung und Schussgefuehl (Thread "Spiel gruendlich ueberarbeiten", 16.12.2026).
+// Ducken/Deckung: Taste C zu Fuss (Controller R3 wie bisher "Schleichen", Handy-Knopf DUCKEN). Wer geduckt hinter einem Auto, einer
+// Mauer oder Kiste hockt, dem faengt die Deckung die Schuesse der Polizei ab; wer zielt oder schiesst, taucht kurz auf und ist offen.
+// Schussgefuehl: Rueckstoss mit Erholung, Fadenkreuz weitet sich, Treffer-Anzeige mit Ton, Muendungslicht (aus dem festen
+// Licht-Vorrat von p190, also keine neuen Shader), Huelsen, eigener Klang je Waffe, Richtungsanzeige bei Treffern auf dich.
+// Polizei: faengt die Deckung ihre Schuesse 12 s lang ab, ruecken bis zu zwei Beamte vor (um das Hindernis herum) und nehmen aus
+// der Naehe fest, die anderen halten die Stellung; selten streift ein Querschlaeger.
+// Haengt sich per Wrapper an updateCombat, updateOfficer, damagePlayer, fire, hitPed, playShot, playAnim, heroCrouch, toggleSneak, p220Keys.
+const P223 = { on: true, err: '', src: null, animPd: null, inFire: false, near: null, expT: 0, kMul: 1, scanT: 0, blocked: 0, rAdd: 0, rPitch: 0, bloom: 0, bloomS: 0, hitT: 0, dirT: 0, light: null, lightT: 0, chipT: 0, chipS: '', uiT: 0, keysDone: false, tipT: -99, ui: null, cl: [], clT: -1, adv: [], pinT0: 0, pinL: -99, pinX: 0, pinZ: 0, pinMsg: false,
+  KICK: { pistol: 0.016, revolver: 0.034, smg: 0.009, shotgun: 0.045, rifle: 0.012, sniper: 0.05 }, HW: 1.02, HL: 2.3 };
+function p223Err(w, e) { if (!P223.err) { P223.err = w + ': ' + String(e && e.stack || e).slice(0, 300); console.error(e); } }
+
+// ---------- Anzeige ----------
+function p223Ui() {
+  if (P223.ui) return P223.ui;
+  const s = document.createElement('style'); s.id = 'p223css'; s.textContent = `
+#p223Hit { position: fixed; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; opacity: 0; z-index: 6; }
+#p223Hit.on { animation: p223hit 0.24s ease-out; }
+@keyframes p223hit { 0% { opacity: 1; transform: scale(0.7); } 55% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0; transform: scale(1.22); } }
+#p223Hit i { position: absolute; left: 14px; top: 0; width: 2px; height: 9px; background: #fff; box-shadow: 0 0 2px rgba(0,0,0,0.9); transform-origin: 1px 15px; }
+#p223Hit i:nth-child(1) { transform: rotate(45deg); } #p223Hit i:nth-child(2) { transform: rotate(135deg); } #p223Hit i:nth-child(3) { transform: rotate(225deg); } #p223Hit i:nth-child(4) { transform: rotate(315deg); }
+#p223Dir { position: fixed; left: 50%; top: 50%; width: 320px; height: 320px; margin: -160px 0 0 -160px; pointer-events: none; opacity: 0; transition: opacity 0.6s; z-index: 5; }
+#p223Dir.on { opacity: 1; transition: none; }
+#p223Dir b { position: absolute; left: 50%; top: 0; width: 120px; height: 30px; margin-left: -60px; border-radius: 60px 60px 0 0 / 30px 30px 0 0; background: radial-gradient(ellipse at 50% 110%, rgba(255,59,48,0) 42%, rgba(255,59,48,0.9) 100%); }
+#p223Chip { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 58px); transform: translateX(-50%); padding: 7px 15px 6px; border-radius: 999px; background: rgba(12,12,14,0.74); border: 1px solid rgba(233,185,73,0.4); color: #e8e2d0; font-weight: 700; font-size: 12px; line-height: 1; letter-spacing: 0.14em; white-space: nowrap; pointer-events: none; display: none; z-index: 5; }
+#p223Chip.on { display: block; } #p223Chip.safe { border-color: #e9b949; color: #e9b949; } #p223Chip.hit { background: rgba(233,185,73,0.92); color: #141414; border-color: #e9b949; }
+#p223Btn { right: calc(env(safe-area-inset-right, 0px) + 244px); bottom: calc(env(safe-area-inset-bottom, 0px) + 118px); width: 84px; height: 58px; display: none; font-size: 12px; place-content: center; }
+body.onfoot.incity #p223Btn { display: grid; }
+body.mirror #p223Btn { right: auto; left: calc(env(safe-area-inset-left, 0px) + 244px); }
+#p223Btn.p223on { border-color: #e9b949; color: #e9b949; }
+body.pad #p223Btn, body.p2pc #p223Btn, body.boat #p223Btn, body.mpride #p223Btn, body.swim #p223Btn { display: none !important; }
+@media (prefers-reduced-motion: reduce) { #p223Hit.on { animation-duration: 0.12s; } }`;
+  document.head.appendChild(s);
+  const mk = (tag, id, html) => { const e = document.createElement(tag); e.id = id; if (html) e.innerHTML = html; return e; };
+  const hit = mk('div', 'p223Hit', '<i></i><i></i><i></i><i></i>'), dir = mk('div', 'p223Dir', '<b></b>'), chip = mk('div', 'p223Chip');
+  hit.setAttribute('aria-hidden', 'true'); dir.setAttribute('aria-hidden', 'true'); chip.setAttribute('role', 'status');
+  const xh = document.getElementById('xhair'), host = (xh && xh.parentNode) || document.body; host.appendChild(hit); host.appendChild(dir); host.appendChild(chip);
+  const btn = mk('button', 'p223Btn'); btn.className = 'btn'; btn.type = 'button'; btn.textContent = 'DUCKEN'; btn.setAttribute('aria-label', 'Ducken oder aufstehen');
+  const jb = document.getElementById('jumpBtn'); if (jb && jb.parentNode) jb.parentNode.insertBefore(btn, jb.nextSibling); else document.body.appendChild(btn);
+  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleSneak(); });
+  // Hinweis in der Tipp-Liste des Menues
+  try { const li0 = [...document.querySelectorAll('li')].find(l => /Zu Fuß kämpfen/.test(l.textContent)); if (li0 && !document.getElementById('p223Tip')) { const li = document.createElement('li'); li.id = 'p223Tip';
+      li.innerHTML = '<b>Deckung:</b> Mit <b>C</b> (Handy: DUCKEN, Controller: rechten Stick drücken) duckst du dich. Hinter Autos, Mauern und Kisten fängt die Deckung Schüsse ab. Wer zielt oder schießt, taucht kurz auf und ist ungeschützt. Rennen oder Springen lässt dich aufstehen.'; li0.parentNode.insertBefore(li, li0.nextSibling); } } catch (e) {}
+  try { const a = PAD_ACTIONS.find(a => a[0] === 'sneak'); if (a) a[1] = 'Ducken / Deckung / Festhalten'; } catch (e) {}
+  return (P223.ui = { hit, dir, chip, btn, xh });
+}
+const P223_ROWS = { 'Zu Fuß': [['Ducken / Deckung', ['C']]], 'Allgemein': [['Gespräch weiter', ['Enter']]], 'Controller': [['Ducken / Deckung', ['R3']]] };
+function p223KeyRows(root) {   // Tastenliste des Menues (p220) ergaenzen
+  let n = 0;
+  root.querySelectorAll('.p2kgrp').forEach((g) => { const h = g.querySelector('h4'), rows = h && P223_ROWS[h.textContent.trim()]; if (!rows) return; n++;
+    for (const [t, ks] of rows) { if ([...g.querySelectorAll('.p2k > span:first-child')].some(sp => sp.textContent === t)) continue;
+      const d = document.createElement('div'); d.className = 'p2k'; d.innerHTML = '<span>' + t + '</span><span>' + ks.map(k => '<kbd class="p2kb">' + k + '</kbd>').join('') + '</span>'; g.appendChild(d); } });
+  return n;
+}
+if (typeof p220Keys === 'function') { const _k = p220Keys; p220Keys = function () { const html = _k(); try { const d = document.createElement('div'); d.innerHTML = html; p223KeyRows(d); return d.innerHTML; } catch (e) { return html; } }; }
+
+// ---------- Deckung finden ----------
+function p223Cars() {
+  const L = P223.cl; if (P223.clT === st.time && city) return L; P223.clT = st.time; L.length = 0; if (!city) return L;   // einmal je Bild
+  for (const list of [city.traffic && city.traffic.cars, city.parked && city.parked.cars, city.policeCars && city.policeCars.cops]) if (list) for (const c of list) if (c && c.active !== false) L.push(c);
+  if (onFoot && !MOTO.id) L.push(st);   // das eigene Auto (kein Motorrad)
+  return L;
+}
+function p223BoxOk(b) {   // taugt der Kasten als Deckung? (breit genug, reicht geduckt bis ueber die Brust)
+  if (b.off || b.lake || Math.max(b.x1 - b.x0, b.z1 - b.z0) < 0.9) return false;
+  if (b.y0 !== undefined) return b.y0 <= W.y + 0.5 && b.y1 >= W.y + 0.85;
+  return b.h >= W.y + 0.85;
+}
+function p223Near(maxD) {   // naechste Deckung bis maxD: { d, nx, nz } (Normale zeigt von der Deckung zur Figur; 0/0 = Richtung unbekannt)
+  let best = null; const x = W.x, z = W.z;
+  for (const c of p223Cars()) {
+    const dx = x - c.x, dz = z - c.z; if (Math.abs(dx) > 4.6 || Math.abs(dz) > 4.6) continue;
+    const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw), lx = dx * ca - dz * sa, lz = dx * sa + dz * ca;
+    const ex = lx - Math.max(-P223.HW, Math.min(P223.HW, lx)), ez = lz - Math.max(-P223.HL, Math.min(P223.HL, lz)), d = Math.hypot(ex, ez);
+    if (d < 0.02 || d > maxD || (best && d >= best.d)) continue;
+    best = { d, nx: (ca * ex + sa * ez) / d, nz: (-sa * ex + ca * ez) / d, car: c };
+  }
+  for (const b of city.boxes) {
+    if (x < b.x0 - maxD || x > b.x1 + maxD || z < b.z0 - maxD || z > b.z1 + maxD || !p223BoxOk(b)) continue;
+    if (b.ob) { if (!best && boxHas(b, x, z, maxD) && !boxHas(b, x, z, 0)) best = { d: maxD, nx: 0, nz: 0, box: b }; continue; }
+    const ex = x - Math.max(b.x0, Math.min(b.x1, x)), ez = z - Math.max(b.z0, Math.min(b.z1, z)), d = Math.hypot(ex, ez);
+    if (d < 0.02 || d > maxD || (best && d >= best.d)) continue;
+    best = { d, nx: ex / d, nz: ez / d, box: b };
+  }
+  return best;
+}
+function p223Blocks(sx, sz) {   // faengt eine Deckung den Schuss von (sx, sz) auf die Figur ab? -> Auftreffpunkt [x, z] oder null
+  const px = W.x, pz = W.z, dx = px - sx, dz = pz - sz, len = Math.hypot(dx, dz); if (len < 1.2) return null;
+  const tMin = Math.max(0, 1 - 3.6 / len), tMax = 1 - 0.15 / len; let bt = 2;   // die Deckung muss auf den letzten 3,6 m vor der Figur liegen
+  for (const c of p223Cars()) {
+    if (Math.abs(c.x - px) > 6 || Math.abs(c.z - pz) > 6) continue;
+    const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw), ox = (sx - c.x) * ca - (sz - c.z) * sa, oz = (sx - c.x) * sa + (sz - c.z) * ca, ddx = dx * ca - dz * sa, ddz = dx * sa + dz * ca;
+    let t0 = -1e9, t1 = 1e9, ok = true;
+    for (let k = 0; k < 2 && ok; k++) { const o = k ? oz : ox, d = k ? ddz : ddx, h = k ? P223.HL : P223.HW;
+      if (Math.abs(d) < 1e-9) { if (Math.abs(o) > h) ok = false; continue; }
+      let a = (-h - o) / d, e = (h - o) / d; if (a > e) { const q = a; a = e; e = q; } if (a > t0) t0 = a; if (e < t1) t1 = e; if (t0 > t1) ok = false; }
+    if (ok && t1 >= tMin && t0 <= tMax && t0 < bt) bt = Math.max(t0, 0);
+  }
+  for (const b of city.boxes) {
+    if (px < b.x0 - 4 || px > b.x1 + 4 || pz < b.z0 - 4 || pz > b.z1 + 4 || !p223BoxOk(b)) continue;
+    const r = rayBox(b, sx, sz, dx, dz, 0); if (r && r[1] >= tMin && r[0] <= tMax && r[0] < bt) bt = Math.max(r[0], 0);
+  }
+  return bt <= 1 ? [sx + dx * bt, sz + dz * bt] : null;
+}
+
+// ---------- Toene ----------
+function p223Blip(f, dur, vol) { if (!audio || !soundOn) return; try { const c = audio.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0008, t + dur); o.connect(g); g.connect(audio.master); o.start(t); o.stop(t + dur + 0.02); } catch (e) {} }
+{ const _p = playShot; playShot = function (quiet) {   // eigener Klang je Waffe (nur die Schuesse der Spielfigur)
+    if (!P223.on || !P223.inFire || quiet || !audio || !soundOn) return _p(quiet);
+    try { const t = audio.ctx.currentTime, w = GUN.weapon;
+      if (w === 'smg') { noiseHit(t, 'highpass', 1300, 0.7, 0.42, 0.06); noiseHit(t, 'lowpass', 320, 1, 0.42, 0.16); }
+      else if (w === 'shotgun') { noiseHit(t, 'highpass', 700, 0.7, 0.6, 0.12); noiseHit(t, 'lowpass', 180, 1, 0.9, 0.45); noiseHit(t + 0.07, 'bandpass', 420, 0.6, 0.16, 0.7); }
+      else if (w === 'rifle') { noiseHit(t, 'highpass', 1100, 0.8, 0.5, 0.07); noiseHit(t, 'lowpass', 240, 1, 0.62, 0.24); noiseHit(t + 0.05, 'bandpass', 600, 0.6, 0.1, 0.4); }
+      else if (w === 'sniper') { noiseHit(t, 'highpass', 800, 0.7, 0.6, 0.1); noiseHit(t, 'lowpass', 150, 1, 0.95, 0.6); noiseHit(t + 0.09, 'bandpass', 380, 0.5, 0.2, 1.1); }
+      else if (w === 'revolver') { _p(quiet); noiseHit(t, 'lowpass', 140, 1, 0.55, 0.22); }
+      else _p(quiet);
+    } catch (e) { _p(quiet); } }; }
+
+// ---------- Schuss der Spielfigur ----------
+const _p223V = new THREE.Vector3();
+function p223Shot(w) {
+  const k = P223.KICK[w] || 0.015, sil = silenced();
+  P223.rAdd += k * (AIM.on ? 1 : 0.7) * (SNEAK.on ? 0.8 : 1); W.camYaw += (Math.random() - 0.5) * k * 0.6; P223.bloom = Math.min(1.5, P223.bloom + k * 16);
+  if (SNEAK.on) P223.expT = 0.7;   // aus der Deckung geschossen: kurz offen
+  const m = p186Muz(GUN.aimYaw, AIM.on ? AIM.pitch : 0), mx = m.x, my = m.y, mz = m.z, fx = Math.sin(GUN.aimYaw), fz = Math.cos(GUN.aimYaw);
+  if (w !== 'revolver') FX.emit(mx - fx * 0.18, my + 0.02, mz - fz * 0.18, -fz * (1.3 + Math.random()) + fx * 0.3, 1.5 + Math.random() * 0.8, fx * (1.3 + Math.random()) + fz * 0.3, w === 'shotgun' ? [0.72, 0.16, 0.12] : [0.9, 0.7, 0.3], w === 'shotgun' ? 0.06 : 0.04, 0, 1, 0.6, -9.8);   // Huelse fliegt nach rechts
+  FX.emit(mx + fx * 0.1, my, mz + fz * 0.1, fx * 0.7, 0.45, fz * 0.7, [0.82, 0.82, 0.8], 0.07, 0.5, 0.3, 0.42, 0.5);   // Rauchfaden
+  if (!sil && P190.lp && !P190.off) { const l = P190.lp[P190_LK(P190.L) - 1];   // Muendungslicht: ein Licht aus dem festen Vorrat kurz umwidmen
+    if (l) { l.position.set(mx + fx * 0.35, my + 0.05, mz + fz * 0.35); l.color.setRGB(1, 0.74, 0.42); l.intensity = 2.6; l.distance = 9; l.decay = 2; P223.light = l; P223.lightT = 0.06; } }
+}
+{ const _f = fire; fire = function () { const m0 = GUN.mag, w = GUN.weapon; P223.inFire = true; try { _f(); } finally { P223.inFire = false; }
+    if (P223.on && GUN.mag < m0) { try { p223Shot(w); } catch (e) { p223Err('shot', e); } } }; }
+function p223Mark(x, y, z) {   // Treffer-Anzeige: im Zielen am Fadenkreuz, sonst an der getroffenen Person
+  const U = p223Ui(); let sx = 0.5, sy = 0.5;
+  if (!AIM.on) { _p223V.set(x, y, z).project(camera); if (_p223V.z < 1 && Math.abs(_p223V.x) < 0.95 && Math.abs(_p223V.y) < 0.95) { sx = _p223V.x * 0.5 + 0.5; sy = 0.5 - _p223V.y * 0.5; } }
+  U.hit.style.left = (sx * 100).toFixed(2) + '%'; U.hit.style.top = (sy * 100).toFixed(2) + '%';
+  U.hit.classList.remove('on'); void U.hit.offsetWidth; U.hit.classList.add('on'); P223.hitT = 0.3; p223Blip(1900, 0.05, 0.07);
+}
+{ const _h = hitPed; hitPed = function (pd, dx, dz, kind) {
+    if (P223.on && P223.inFire && kind === 'shot') { try { const [x, z] = pedXZ(pd); p223Mark(x, groundAt(x, z) + 1.25, z); } catch (e) { p223Err('mark', e); } }
+    return _h(pd, dx, dz, kind); }; }
+
+// ---------- Schuesse der Polizei: Deckung faengt ab, Richtungsanzeige ----------
+{ const _a = playAnim; playAnim = function (p, name, fade, speed, restart) { if (p === P223.animPd && name === 'Idle') return; return _a(p, name, fade, speed, restart); }; }
+function p223Solid(x, z) {   // fuer Beamte: Wand, Kasten oder irgendein Auto (auch das eigene und der Verkehr)
+  if (footBlocked(x, z)) return true;
+  for (const c of p223Cars()) { const dx = x - c.x, dz = z - c.z; if (Math.abs(dx) > 3.2 || Math.abs(dz) > 3.2) continue; const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw); if (Math.abs(dx * ca - dz * sa) < P223.HW + 0.2 && Math.abs(dx * sa + dz * ca) < P223.HL + 0.2) return true; }
+  return false;
+}
+function p223MayAdvance(pd) {   // hoechstens zwei Beamte ruecken gleichzeitig vor, die anderen halten die Stellung
+  const A = P223.adv, t = st.time; let n = 0;
+  for (let i = A.length - 1; i >= 0; i--) { const q = A[i]; if (q === pd) return true; if (q.gone || q.state !== 'cop' || t - (q.p223A || -9) > 1.2) A.splice(i, 1); else n++; }
+  if (n >= 2) return false; A.push(pd); pd.p223A = t; return true;
+}
+const P223_DIRS = [0, 0.75, 1.4, 1.78, -0.75, -1.4, -1.78];   // geradeaus, schraeg, seitlich, leicht weg vom Hindernis (zum Entlanggleiten)
+function p223Advance(pd, dt) {   // Schuesse prallen an der Deckung ab: der Beamte rueckt vor (um das Hindernis herum) und nimmt aus der Naehe fest
+  if (pd.gone || pd.state !== 'cop' || pd.mode !== 'go' || !onFoot || !SNEAK.on || W.ride || wantedStars() < 2) { pd.p223P = 0; pd.p223D = undefined; return; }
+  const dx = W.x - pd.px, dz = W.z - pd.pz, d = Math.hypot(dx, dz); if (d < 1.9 || d > 30) return;
+  pd.p223T = (pd.p223T || 0) - dt; if (pd.p223T <= 0) { pd.p223T = 0.3; pd.p223B = !(AIM.on || P223.expT > 0) && !!p223Blocks(pd.px, pd.pz); }
+  if (pd.p223P > 0) { pd.p223P -= dt; return; }   // kurze Pause nach einem Fehlversuch
+  // erst wenn die Deckung die Schuesse seit 12 s abfaengt (und noch vor kurzem abgefangen hat)
+  if (!pd.p223B || !P223.pinT0 || st.time - P223.pinL > 8 || st.time - P223.pinT0 < 12 || !p223MayAdvance(pd)) return;
+  if (!P223.pinMsg) { P223.pinMsg = true; toast('Die Polizei rückt vor!'); }
+  const sd = pd.p223S || (pd.p223S = pd.side || 1), v = 1.5 * dt, a0 = Math.atan2(dx, dz);
+  let nx = 0, nz = 0, ok = false; const inS = p223Solid(pd.px, pd.pz);   // steht er selbst schon in einem Auto (kommt beim Aussteigen vor), zaehlen nur Waende
+  for (const o of P223_DIRS) { const a = a0 + o * sd; nx = pd.px + Math.sin(a) * v; nz = pd.pz + Math.cos(a) * v; if (!(inS ? footBlocked(nx, nz) : p223Solid(nx, nz))) { ok = true; if (o < 0) pd.p223S = -sd; break; } }   // sonst schraeg/seitlich am Hindernis entlang
+  // kommt er nicht naeher (eingekeilt): kurz stehen bleiben und es andersherum versuchen
+  if (pd.p223D === undefined || d < pd.p223D - 0.25) { pd.p223D = d; pd.p223W = 0; } else { pd.p223W = (pd.p223W || 0) + dt; if (pd.p223W > 5) { pd.p223W = 0; pd.p223D = d + 1.5; pd.p223P = 2.5; pd.p223S = -sd; return; } }
+  if (!ok) return;
+  pd.px = nx; pd.pz = nz; pd.py = groundAt(nx, nz); pd.person.root.position.set(nx, pd.py, nz); pd.p223F = 0.25; pd.p223A = st.time; playAnim(pd.person, 'Walk', 0.25, 1.15);
+}
+{ const _u = updateOfficer; updateOfficer = function (pd, dt) {
+    P223.src = pd; if (pd.p223F > 0) { pd.p223F -= dt; P223.animPd = pd.person; }   // waehrend des Umgehens die Steh-Animation des Originals auslassen
+    try { _u(pd, dt); } finally { P223.src = null; P223.animPd = null; }
+    if (P223.on) { try { p223Advance(pd, dt); } catch (e) { p223Err('adv', e); } } }; }
+function p223Ping(hx, hz, s) {   // Schuss schlaegt in die Deckung ein
+  const y = W.y + 0.9, dx = s.px - hx, dz = s.pz - hz, l = Math.hypot(dx, dz) || 1;
+  for (let k = 0; k < 7; k++) FX.emit(hx, y + Math.random() * 0.3, hz, dx / l * 2 + (Math.random() - 0.5) * 3, 1 + Math.random() * 2.2, dz / l * 2 + (Math.random() - 0.5) * 3, [1, 0.82, 0.45], 0.05, 0.1, 1, 0.28, -9.8);
+  FX.emit(hx, y, hz, dx / l * 0.5, 0.6, dz / l * 0.5, [0.7, 0.68, 0.64], 0.1, 0.7, 0.4, 0.5, 0.4);
+  if (audio && soundOn) { try { const t = audio.ctx.currentTime; noiseHit(t, 'bandpass', 2600 + Math.random() * 900, 6, 0.3, 0.11); noiseHit(t, 'highpass', 4200, 0.8, 0.1, 0.05); } catch (e) {} }
+  P223.blocked++; P223.chipT = 0.35; rumble(0.15, 0.3, 70);
+  const t = st.time; if (!P223.pinT0 || t - P223.pinL > 8 || Math.hypot(W.x - P223.pinX, W.z - P223.pinZ) > 4) { P223.pinT0 = t; P223.pinX = W.x; P223.pinZ = W.z; P223.pinMsg = false; }   // seit wann haelt diese Deckung?
+  P223.pinL = t;
+}
+function p223DirShow(sx, sz) {
+  const U = p223Ui(), dx = sx - W.x, dz = sz - W.z, cy = W.camYaw, f = dx * Math.sin(cy) + dz * Math.cos(cy), r = -dx * Math.cos(cy) + dz * Math.sin(cy);
+  U.dir.style.transform = 'rotate(' + (Math.atan2(r, f) * 180 / Math.PI).toFixed(1) + 'deg)'; U.dir.classList.add('on'); P223.dirT = 0.9;
+}
+{ const _d = damagePlayer; damagePlayer = function (n) {
+    const s = P223.src;
+    if (P223.on && s && onFoot && !TK.on) { try {
+        if (SNEAK.on && !W.air && !W.ride && !(AIM.on || P223.expT > 0)) { const h = p223Blocks(s.px, s.pz); if (h) { p223Ping(h[0], h[1], s); if (Math.random() < 0.05) return _d(2); return; } if (Math.random() < 0.25) return; }   // Querschlaeger streift selten; geduckt ohne Deckung: kleineres Ziel
+        p223DirShow(s.px, s.pz);
+        if (!SNEAK.on && st.time - P223.tipT > 25) { const S = SAVE.data.p223 || (SAVE.data.p223 = { tip: 0 }); if (S.tip < 3) { S.tip++; P223.tipT = st.time; toast('Tipp: Mit C ducken. Hinter Autos und Mauern bist du geschützt.'); writeSave(); } }
+      } catch (e) { p223Err('dmg', e); } }
+    return _d(n); }; }
+
+// ---------- Ducken ----------
+toggleSneak = function () {
+  if (!onFoot || MP.ride || CHAIR.on || W.swim) return;
+  SNEAK.on = !SNEAK.on; P223.scanT = 0; P223.near = null; P223.expT = 0;
+  if (!SNEAK.on) { toast('Aufrecht'); return; }
+  if (W.ride) { toast('Schleichen: festhalten'); return; }
+  try { P223.near = mapId === 'city' && city ? p223Near(1.15) : null; } catch (e) { p223Err('near', e); }
+  toast(P223.near ? 'In Deckung' : 'Geduckt');
+};
+{ const _h = heroCrouch; heroCrouch = function (k, R) { if (P223.on && onFoot && SNEAK.on && !W.ride && R === HERO.rig) k *= P223.kMul; return _h(k, R); }; }
+addEventListener('keydown', (e) => { if (e.repeat || !P223.on || (e.key || '').toLowerCase() !== 'c' || !onFoot) return; if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return; if (isRunning()) toggleSneak(); });
+
+// ---------- Takt ----------
+function p223Tick(dt) {
+  const U = p223Ui();
+  // Rueckstoss: Stoss in zwei Bildern nach oben, danach zurueck zur alten Blickhoehe
+  if (P223.rAdd > 1e-5 || P223.rPitch > 1e-5) {
+    const mv = P223.rAdd * Math.min(1, dt * 28), rec = (P223.rPitch + mv) * Math.min(1, dt * 4.5), d = mv - rec; P223.rAdd -= mv; P223.rPitch += d;
+    if (onFoot) { if (AIM.on) AIM.pitch = Math.max(-0.55, Math.min(0.6, AIM.pitch + d)); else W.camPitch = Math.max(-0.6, Math.min(0.95, (W.camPitch || 0) + d * 0.6)); }
+  }
+  P223.bloom = Math.max(0, P223.bloom - dt * 5);
+  const bl = Math.round((P223.bloom + (AIM.on ? Math.min(0.5, (W.speed || 0) * 0.12) : 0)) * 20) / 20;
+  if (bl !== P223.bloomS && U.xh) { P223.bloomS = bl; U.xh.style.transform = bl > 0 ? 'scale(' + (1 + bl).toFixed(2) + ')' : ''; }
+  if (P223.light) { P223.lightT -= dt; if (P223.lightT <= 0) { P223.light.intensity = 0; P223.light = null; P190.lNext = 0; } }
+  if (P223.hitT > 0) { P223.hitT -= dt; if (P223.hitT <= 0) U.hit.classList.remove('on'); }
+  if (P223.dirT > 0) { P223.dirT -= dt; if (P223.dirT <= 0) U.dir.classList.remove('on'); }
+  // Ducken und Deckung
+  const cr = onFoot && SNEAK.on && mapId === 'city' && !!city && !W.ride;
+  if (cr) {
+    if (W.air || W.swim || ((keys.has('shift') || PAD.sprint || foot.sprint) && (W.speed || 0) > 0.6)) { SNEAK.on = false; P223.near = null; }   // Rennen/Springen: aufstehen
+    else {
+      P223.scanT -= dt; if (P223.scanT <= 0) { P223.scanT = 0.2; P223.near = p223Near(1.15); }
+      const N = P223.near;
+      if (N && (N.nx || N.nz) && (W.speed || 0) < 0.25 && !AIM.on && !(GUN.aimT > 0) && !(W.punchT > 0)) { let d = Math.atan2(-N.nx, -N.nz) - W.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); W.yaw += d * Math.min(1, dt * 6); }   // zur Deckung drehen
+    }
+  } else P223.near = null;
+  if (P223.expT > 0) P223.expT -= dt; if (P223.chipT > 0) P223.chipT -= dt;
+  const open = AIM.on || P223.expT > 0;
+  P223.kMul += ((cr && open ? 0.42 : 1) - P223.kMul) * Math.min(1, dt * 10);
+  const txt = !(onFoot && SNEAK.on && !W.ride && mapId === 'city') ? '' : P223.near ? (open ? 'DECKUNG · OFFEN' : 'DECKUNG') : 'GEDUCKT', key = txt + (P223.near && !open ? '|s' : '') + (P223.chipT > 0 ? '|h' : '');
+  if (key !== P223.chipS) { P223.chipS = key; U.chip.textContent = txt; U.chip.className = (txt ? 'on' : '') + (P223.near && !open ? ' safe' : '') + (P223.chipT > 0 ? ' hit' : ''); U.btn.classList.toggle('p223on', !!txt); U.btn.textContent = txt ? 'AUFSTEHEN' : 'DUCKEN'; }
+  // Tastenliste im Menue ergaenzen (das Menue baut p220 schon vor diesem Modul)
+  if (!P223.keysDone) { P223.uiT -= dt; if (P223.uiT <= 0) { P223.uiT = 1.5; if (p223KeyRows(document) >= 2) P223.keysDone = true; } }
+}
+{ const _c = updateCombat; updateCombat = function (dt) { _c(dt); if (P223.on) { try { p223Tick(dt); } catch (e) { p223Err('tick', e); } } }; }
+try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apexDebug, { P223, p223Near, p223Blocks }); } catch (e) {}
+
+// ---- p221-voice.js (v1.0.117) ----
+// Sprache fuer die Geschichte "Die Rahn-Akte" (Jonas liefert die Aufnahmen selbst, 16.12.2026): zu jedem Dialogsatz kann eine
+// MP3 mitgeliefert werden. Die Saetze sind in Spielreihenfolge nummeriert (1 und 2 = Anruf; danach je Kapitel und Schritt:
+// say, lines, mid), genau wie in der Liste "Sprechtexte: Die Rahn-Akte" (Dateiname NN-figur.mp3).
+// Alle gelieferten Aufnahmen liegen in EINER Datei neben der Seite: p221-stimmen.txt = JSON { "Nummer": "MP3 als Base64" }
+// (Werkzeug: p221/voice-pack.py). P221V_HAVE nennt die Nummern, die mitgeliefert werden. Ist die Liste leer, wird nichts
+// geladen und nichts abgespielt: dann bleibt es beim Untertitel mit dem kurzen Funk-Ton. Der Untertitel bleibt immer stehen
+// und richtet sich nach der Laenge der Aufnahme. "Weiter" (Enter/Tippen) und Pause halten die Aufnahme an; das Autoradio wird beim Sprechen leiser.
+const P221V_HAVE = [];
+const P221V = { on: true, err: '', VOL: 0.9, nr: new Map(), have: new Set(P221V_HAVE), pack: null, load: 0, url: {}, el: null, g: null, cur: null, curNr: 0, held: false, wait: null, waitT: 0, duck: null, n: 0,
+  INTRO: ['Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Meridia gezogen.', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.'] };
+function p221vIndex() {   // Satz -> Nummer (gleiche Zaehlung wie die Liste)
+  const M = P221V.nr; if (M.size) return M; let n = 0;
+  for (const t of P221V.INTRO) M.set(t, ++n);
+  for (const c of P221.CH) for (const s of c.steps) for (const k of ['say', 'lines', 'mid']) if (s[k]) for (const l of s[k]) M.set(l[1], ++n);
+  return M;
+}
+function p221vLoad() {   // einmal je Start, und nur wenn Aufnahmen mitgeliefert werden
+  if (P221V.load || !P221V.have.size) return; P221V.load = 1;
+  const fail = (m) => { P221V.load = 3; P221V.err = 'Sprachdatei: ' + String(m).slice(0, 120); };
+  try { const x = new XMLHttpRequest(); x.open('GET', 'p221-stimmen.txt'); x.responseType = 'text';
+    x.onload = () => { try { if (x.status !== 200 && x.status !== 0) throw new Error('Status ' + x.status); const j = JSON.parse(x.responseText); if (!j || typeof j !== 'object') throw new Error('Format'); P221V.pack = j; P221V.load = 2; } catch (e) { fail(e); } };
+    x.onerror = () => fail('Netz'); x.send(); } catch (e) { fail(e); }
+}
+function p221vUrl(nr) {   // Aufnahme als Blob-Adresse (die Seite darf Medien nur aus blob:/data: abspielen)
+  if (P221V.url[nr] !== undefined) return P221V.url[nr];
+  let u = null;
+  try { const b = P221V.pack && P221V.pack[nr]; if (typeof b === 'string' && b.length > 400) { u = URL.createObjectURL(new Blob([b64bytes(b)], { type: 'audio/mpeg' })); P221V.pack[nr] = 1; } } catch (e) { P221V.err = 'Satz ' + nr + ': ' + String(e).slice(0, 100); }
+  return (P221V.url[nr] = u);
+}
+function p221vPlay(line) {   // -> true, wenn zu diesem Satz eine Aufnahme startet (dann entfaellt der Funk-Ton)
+  const V = P221V; if (!V.on || !line || !V.have.size || typeof audio === 'undefined' || !audio || !soundOn) return false;
+  const nr = p221vIndex().get(line[1]); if (!nr || !V.have.has(nr)) return false;
+  if (V.load !== 2) { if (V.load === 1) { V.wait = line; V.waitT = 0; } return false; }   // Datei laedt noch: gleich nachholen
+  const u = p221vUrl(nr); if (!u) return false;
+  if (!V.el) {
+    const el = new Audio(); el.preload = 'auto'; const g = audio.ctx.createGain(); g.gain.value = V.VOL; audio.ctx.createMediaElementSource(el).connect(g); g.connect(audio.master); V.el = el; V.g = g;
+    el.addEventListener('loadedmetadata', () => { if (V.cur && P221.line === V.cur && isFinite(el.duration)) P221.lineT = Math.max(1.5, el.duration - el.currentTime + 0.5); });   // der Untertitel richtet sich nach der Aufnahme: bleibt bis kurz nach ihrem Ende
+    el.addEventListener('error', () => { if (V.curNr) { V.url[V.curNr] = null; V.err = 'Satz ' + V.curNr + ': Aufnahme nicht abspielbar'; } V.cur = null; });
+  }
+  const el = V.el; V.cur = line; V.curNr = nr; V.held = false; V.n++;
+  try { el.src = u; const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { V.cur = null; return false; }
+  return true;
+}
+function p221vStop() { const V = P221V; V.cur = null; V.held = false; if (V.el && !V.el.paused) { try { V.el.pause(); } catch (e) {} } }
+function p221vTick(dt) {
+  const V = P221V, run = isRunning();
+  if (!V.load && V.have.size && run && mapId === 'city' && city) p221vLoad();
+  if (V.wait) { V.waitT += dt; if (P221.line !== V.wait || V.waitT > 1.5 || V.load === 3) V.wait = null; else if (V.load === 2) { const l = V.wait; V.wait = null; p221vPlay(l); } }
+  const el = V.el;
+  if (el && V.cur) {
+    if (P221.line !== V.cur || !soundOn || !V.on) p221vStop();   // Satz uebersprungen, Kapitel abgebrochen oder Ton aus
+    else if (!run) { if (!el.paused) { el.pause(); V.held = true; } }   // Pause-Menue
+    else if (V.held) { V.held = false; if (!el.ended) { const p = el.play(); if (p && p.catch) p.catch(() => {}); } }
+  }
+  // Autoradio leiser, solange gesprochen wird
+  const talk = !!(el && V.cur && !el.paused && !el.ended);
+  if (typeof P218 !== 'undefined' && P218) { if (talk && V.duck === null) { V.duck = P218.VOL; P218.VOL = V.duck * 0.35; } else if (!talk && V.duck !== null) { P218.VOL = V.duck; V.duck = null; } }
+}
+{ const _b = p221Blip; p221Blip = function (who) { let v = false; try { v = p221vPlay(P221.line); } catch (e) { if (!P221V.err) P221V.err = String(e && e.stack || e).slice(0, 300); } if (!v) return _b(who); }; }
+{ const _s = p221SubTick; p221SubTick = function (dt) { _s(dt); try { p221vTick(dt); } catch (e) { if (!P221V.err) P221V.err = String(e && e.stack || e).slice(0, 300); } }; }
+try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apexDebug, { P221V, p221vIndex }); } catch (e) {}
 
 updateCamera(0);
 drawGauge();
