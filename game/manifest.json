@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.127",
- "built": "2026-12-17T13:29:40Z",
+ "version": "1.0.128",
+ "built": "2026-12-17T18:28:37Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16761159,
-   "sha256": "aaa9558f5684808e021f3a9c5570468ca0f7100daef9496efd52457d9694bb5f"
+   "size": 16761485,
+   "sha256": "80e100d450f1668f519662a96aad2562f256e3aa8d352622dec19e5d4765c207"
   },
   "apex-server.js": {
    "size": 25619,
@@ -482,6 +482,10 @@
   "p235-produktionshalle.txt": {
    "size": 1952184,
    "sha256": "a815beaeaf868dba3a1df0a5ab64ca09ea0f936afa5f1ae233ac837af20ae114"
+  },
+  "p237-schatten.txt": {
+   "size": 97108,
+   "sha256": "47b65e6076391f843b7b1f4e0f51590c1d66519a5d15c6247ee3069536b883c4"
   },
   "parkhaus.txt": {
    "size": 1777640,

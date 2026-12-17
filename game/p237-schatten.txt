@@ -1,0 +1,706 @@
+// p237 "Schattenhandel" (v1.0.128): eigene Geschichte - vom Wohnwagen-Versteck zum Untergrund-Imperium.
+// Alles erfunden: Fantasie-Stoffe (Nebelkraut, Funkenpulver, Sternenstaub) mit erfundenen Zutaten; Herstellung ist reine
+// Spielmechanik (Pflanzen pflegen, Timing-Mischen), keine echten Rezepte oder Anleitungen. Wirtschaft, Risiko und Folgen
+// (Zivilfahnder, Razzien, Fahndung, Konkurrenz-Bande) sind abstrakte Spielsysteme. Laeuft im Spiel-Scope (direktes eval).
+// Nutzt: P221-Untertitel (Anrufe), makePerson/figRig (Figuren), Growbox-Modell aus p235-growbox.txt, window.__p235 (Firmen).
+(function () {
+'use strict';
+const U = window.__p237 = { err: '', ready: false, ui: { open: false, tab: 'lage' }, n: {} };
+const LOG = (e) => { if (!U.err) U.err = String(e && e.stack || e).slice(0, 400); console.error('p237', e); };
+const now = () => Date.now(), rnd = (a, b) => a + Math.random() * (b - a), rint = (a, b) => Math.floor(rnd(a, b + 1)), pick = (A) => A[Math.floor(Math.random() * A.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const eur = (n) => fmtEuro(Math.round(n));
+const P5 = () => window.__p235 || null;
+// ---- Ort: Hinterhof am Suedende des APEX PARK (eben, Hoehe -6), Zufahrt ueber die Apex-Allee ----
+const HQ = { x: 426, z: 446, Y: -6.0 };
+const SPOT = {   // Weltpunkte (x, z)
+  van: [413.5, 447.5], door: [416.45, 445.0], bench: [427.5, 440.2], lab: [405.5, 452.6], labDoor: [409.4, 452.6], stash: [416.2, 451.2],
+  boxes: [[433.2, 442.4], [435.6, 442.4], [438.0, 442.4], [440.4, 442.4], [433.2, 448.6], [435.6, 448.6], [438.0, 448.6], [440.4, 448.6]],
+  gate: [446.5, 446], park: [448.6, 441],
+};
+// ---- Stoffe und Zutaten (erfunden) ----
+const PROD = {
+  kraut: { n: 'Nebelkraut', short: 'Kraut', base: 38, col: '#7fd38a', desc: 'Eine erfundene Nebelpflanze aus der Growbox. Grundstoff für alles andere.' },
+  funken: { n: 'Funkenpulver', short: 'Funken', base: 95, col: '#ffcf5a', desc: 'Am Mischtisch aus Nebelkraut und Glimmsalz verarbeitet. Begehrt in der Altstadt.' },
+  stern: { n: 'Sternenstaub', short: 'Stern', base: 260, col: '#a98bff', desc: 'Edelste Ware aus dem Labor-Container. Nur für zahlende Stammkunden.' },
+};
+const SUP = {
+  samen: { n: 'Nebelsamen', price: 60, unit: 'Pack' },
+  duenger: { n: 'Glühmoos-Dünger', price: 25, unit: 'Sack' },
+  glimm: { n: 'Glimmsalz', price: 45, unit: 'Dose' },
+  mond: { n: 'Mondsalz', price: 130, unit: 'Glas' },
+  kupfer: { n: 'Kupferlack', price: 95, unit: 'Flasche' },
+};
+const RECIPE = {   // Verarbeitung (Spielmechanik)
+  funken: { at: 'bench', inp: { kraut: 3, glimm: 1 }, out: 4, sec: 60, need: 'mix' },
+  stern: { at: 'lab', inp: { kraut: 4, mond: 1, kupfer: 1 }, out: 3, sec: 120, need: 'labor' },
+};
+// Ausbau (Schwarzgeld oder normales Geld)
+const UPG = {
+  boxen: { n: 'Weitere Growboxen', lv: [2, 4, 6, 8], cost: [0, 2500, 6000, 12000], txt: (l) => l + ' Growboxen' },
+  licht: { n: 'LED-Licht', lv: [0, 1, 2, 3], cost: [0, 1800, 4500, 9000], txt: (l) => '+' + l * 2 + ' Ernte je Box, ' + (100 - l * 12) + ' % Wachstumszeit' },
+  erde: { n: 'Erde & Pflege', lv: [0, 1, 2], cost: [0, 1500, 5000], txt: (l) => '+' + l + ' Stern Qualität' },
+  mix: { n: 'Mischtisch', lv: [0, 1, 2], cost: [0, 0, 7000], txt: (l) => l ? (l > 1 ? 'Profi-Mischtisch (+1 Qualität, schneller)' : 'Mischtisch') : 'noch keiner' },
+  labor: { n: 'Labor-Container', lv: [0, 1, 2], cost: [0, 15000, 30000], txt: (l) => l ? (l > 1 ? 'Labor mit Abzug (+1 Qualität, schneller)' : 'Labor') : 'noch keins' },
+  fach: { n: 'Geheimfach im Wohnwagen', lv: [0, 1], cost: [0, 8000], txt: (l) => l ? 'Razzien finden fast nichts' : 'keins' },
+  tasche: { n: 'Tasche', lv: [20, 35, 60], cost: [0, 1200, 4000], txt: (l) => l + ' Einheiten am Körper/im Auto' },
+};
+// ---- Viertel und Kundschaft ----
+const DIST = {
+  alt: { n: 'Altstadt', c: [40, 20], col: '#ffcf5a' },
+  hafen: { n: 'Hafenviertel', c: [-70, -190], col: '#5ab8ff' },
+  west: { n: 'Westend', c: [-230, 150], col: '#ff7a66' },
+  ost: { n: 'Oststadt', c: [190, 60], col: '#7fd38a' },
+};
+const CUST = [
+  ['sina', 'Sina', 'alt', 'kraut', 2], ['benno', 'Benno', 'alt', 'funken', 1], ['carla', 'Carla', 'alt', 'kraut', 4], ['dragan', 'Dragan', 'hafen', 'funken', 3],
+  ['elif', 'Elif', 'hafen', 'kraut', 0], ['fynn', 'Fynn', 'hafen', 'stern', 2], ['greta', 'Greta', 'west', 'funken', 4], ['hakan', 'Hakan', 'west', 'kraut', 3],
+  ['ines', 'Ines', 'west', 'stern', 1], ['jules', 'Jules', 'ost', 'kraut', 2], ['kofi', 'Kofi', 'ost', 'funken', 0], ['lara', 'Lara', 'ost', 'stern', 4],
+  ['mister', 'Herr Vossberg', 'ost', 'stern', 3], ['nele', 'Nele', 'alt', 'funken', 2],
+];
+const DNAMES = ['Ricky', 'Ozan', 'Mel', 'Toni', 'Juri', 'Kim', 'Sascha', 'Leo', 'Nico', 'Yara', 'Dex', 'Ayla', 'Bruno', 'Vito', 'Lou'];
+const RANKS = [[0, 'Neuling'], [400, 'Straßenhändler'], [1500, 'Lieferant'], [4000, 'Großhändler'], [9000, 'Boss'], [18000, 'König der Nacht']];
+// ---- Spielstand SAVE.data.p237 ----
+function S() {
+  const d = SAVE.data; if (!d) return null;
+  if (!d.p237 || d.p237.v !== 1) d.p237 = { v: 1, ch: -1, step: 0, cnt: {}, done: [], dirty: 0, rep: 0,
+    stash: { kraut: 0, funken: 0, stern: 0, samen: 0, duenger: 0, glimm: 0, mond: 0, kupfer: 0 }, q: { kraut: 1, funken: 1, stern: 1 },
+    bag: { kraut: 0, funken: 0, stern: 0 }, bq: { kraut: 1, funken: 1, stern: 1 }, hid: { kraut: 0, funken: 0, stern: 0 },
+    boxes: [], upg: { boxen: 0, licht: 0, erde: 0, mix: 0, labor: 0, fach: 0, tasche: 0 }, jobs: [],
+    cust: {}, orders: [], deal: null, dealers: [], pool: [], poolT: 0, turf: { alt: { me: 0, kob: 20 }, hafen: { me: 0, kob: 45 }, west: { me: 0, kob: 30 }, ost: { me: 0, kob: 25 } },
+    susp: 0, raid: null, evT: 300, ordT: 40, log: [], st: {}, washT: 0, washed: 0, intro: 0, made: now(), fin: [], finale: null };
+  return d.p237;
+}
+U.S = S;
+const save = () => { try { writeSave(); } catch (e) {} };
+const stat = (k, n) => { const s = S(); s.st[k] = (s.st[k] || 0) + (n === undefined ? 1 : n); };
+function logEv(txt, ok) { const s = S(); s.log.unshift({ t: now(), txt, ok }); if (s.log.length > 40) s.log.length = 40; }
+function logFin(a, w) { const s = S(); s.fin.unshift({ t: now(), a: Math.round(a), w }); if (s.fin.length > 40) s.fin.length = 40; }
+const upLv = (k) => UPG[k].lv[S().upg[k]];
+const boxCount = () => upLv('boxen');
+const bagCap = () => upLv('tasche');
+const bagUsed = () => { const b = S().bag; return b.kraut + b.funken + b.stern; };
+const rankIdx = () => { const r = S().rep; let i = 0; for (let k = 0; k < RANKS.length; k++) if (r >= RANKS[k][0]) i = k; return i; };
+const rankName = () => RANKS[rankIdx()][1];
+function addRep(n) { const s = S(), a = rankIdx(); s.rep += Math.round(n); const b = rankIdx(); if (b > a) { banner('NEUER RANG: ' + RANKS[b][1].toUpperCase(), 'Mehr Kunden, bessere Preise, neue Kontakte', 5, 'ok'); logEv('Rang ' + RANKS[b][1] + ' erreicht', true); try { playCash(); } catch (e) {} } }
+function addSusp(n) { const s = S(); let k = 1; if (n > 0) { try { const p = P5(); if (p && p.api) { const st = p.api.S().staff || []; k = Math.max(0.5, 1 - 0.06 * st.filter(q => q.role === 'verwaltung').length); } } catch (e) {} } s.susp = clamp(s.susp + n * k, 0, 100); }
+const suspLvl = () => Math.floor(S().susp / 20);
+// Geld: erst Schwarzgeld, dann normales Geld
+const canPay = (n) => S().dirty + funds() >= n;
+function payAny(n, why) { const s = S(); n = Math.round(n); if (!canPay(n)) { toast('Zu wenig Geld: ' + eur(n)); return false; }
+  const d = Math.min(s.dirty, n); s.dirty -= d; if (n - d > 0) pay(n - d, why); logFin(-n, why); save(); return true; }
+function earnDirty(n, why) { const s = S(); n = Math.round(n); s.dirty += n; stat('earn', n); cnt('earn', n); logFin(n, why); try { moneyFx.textContent = '+' + eur(n) + ' Schwarzgeld'; moneyFx.className = 'plus'; void moneyFx.offsetWidth; moneyFx.classList.add('show'); playCash(); } catch (e) {} return n; }
+const pos = () => msnPos();
+const dist = (p) => { const [x, z] = pos(); return Math.hypot(x - p[0], z - p[1]); };
+const distOf = (x, z) => { let best = 'alt', bd = 1e9; for (const k in DIST) { const c = DIST[k].c, d = Math.hypot(x - c[0], z - c[1]); if (d < bd) { bd = d; best = k; } } return best; };
+const qStars = (q) => '★'.repeat(clamp(Math.round(q), 1, 5)) + '☆'.repeat(5 - clamp(Math.round(q), 1, 5));
+const fmtT = (sec) => { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60), r = sec % 60; return m ? m + ':' + String(r).padStart(2, '0') + ' min' : r + ' s'; };
+const banner = (a, b, sec, kind) => { try { const p = P5(); if (p && p.banner) return p.banner(a, b, sec, kind); } catch (e) {} toast(a + ' – ' + b); };
+// Anrufe / Gespraeche ueber die Untertitel der Hauptgeschichte
+Object.assign(P221.WHO, { mo: ['Mo Brenner', '#e0a050'], sina: ['Sina', '#7fd38a'], viktor: ['Viktor Kral', '#ff5a4a'], ida: ['Ida Wren', '#a98bff'], kap: ['Der Kapitän', '#5ab8ff'], kobra: ['Kobra-Bote', '#ff8a66'], funk: ['Polizeifunk', '#8fb8ff'] });
+function say(lines) { try { p221Ui(); } catch (e) {} for (const l of lines) P221.q.push(l); }
+function card(a, b, c) { try { p221Card(a, b, c || '', 4.2); } catch (e) { banner(a, b, 4, 'info'); } }
+// ---- 3D: Hinterhof-Versteck (Wohnwagen, Carport mit Growboxen, Mischtisch, Labor-Container, Zaun) ----
+const W3 = { G: null, boxes: [], lab: null, bench: null, glow: [], grow: null, growClip: null, npcs: {}, beac: {} };
+U.W3 = W3;
+const ctex = (w, h, draw, rep) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } return t; };
+const MS = (col, r, m, extra) => new THREE.MeshStandardMaterial(Object.assign({ color: srgb(col), roughness: r === undefined ? 0.7 : r, metalness: m || 0 }, extra || {}));
+function bx(G, w, h, d, x, y, z, mat, ry) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); if (ry) m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; G.add(m); return m; }
+function buildHideout(group, boxes) {
+  const G = new THREE.Group(); G.name = 'p237Versteck'; group.add(G); W3.G = G; const Y = HQ.Y;
+  const col = (x0, z0, x1, z1, h) => boxes.push({ x0, z0, x1, z1, h: h || 3, kind: 'p237', nofit: true, x: (x0 + x1) / 2, z: (z0 + z1) / 2 });
+  // Schotterboden
+  const gt = ctex(256, 256, (g, w, h) => { g.fillStyle = '#6d6a63'; g.fillRect(0, 0, w, h); for (let i = 0; i < 7000; i++) { const v = 70 + Math.random() * 80; g.fillStyle = 'rgba(' + v + ',' + (v - 3) + ',' + (v - 8) + ',0.55)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 0.8 + Math.random() * 1.8, 0, 7); g.fill(); }
+    for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(40,38,34,0.18)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 8 + Math.random() * 20, 4 + Math.random() * 10, Math.random() * 3, 0, 7); g.fill(); } }, true);
+  gt.repeat.set(10, 6);
+  const gp = new THREE.Mesh(new THREE.PlaneGeometry(45, 23).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: gt, roughness: 0.97, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  gp.position.set(423.5, Y + 0.015, 446); gp.receiveShadow = true; G.add(gp);
+  // Zaun (Maschendraht) mit Tor-Luecke im Osten
+  const ft = ctex(128, 128, (g, w, h) => { g.clearRect(0, 0, w, h); g.strokeStyle = 'rgba(160,165,170,0.95)'; g.lineWidth = 2.2; for (let i = -w; i < w * 2; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); g.beginPath(); g.moveTo(i + h, 0); g.lineTo(i, h); g.stroke(); } }, true);
+  const fm = new THREE.MeshStandardMaterial({ map: ft, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 }), pm = MS('#555a60', 0.45, 0.7), slat = MS('#2a3a2c', 0.9);
+  const fence = (x0, z0, x1, z1) => { const L = Math.hypot(x1 - x0, z1 - z0), a = Math.atan2(x1 - x0, z1 - z0) - Math.PI / 2, n = Math.max(1, Math.round(L / 3));
+    const t = ft.clone(); t.needsUpdate = true; t.repeat.set(L / 1.2, 1.6); const pl = new THREE.Mesh(new THREE.PlaneGeometry(L, 2.0), fm.clone()); pl.material.map = t; pl.position.set((x0 + x1) / 2, Y + 1.05, (z0 + z1) / 2); pl.rotation.y = a; G.add(pl);
+    const sl = new THREE.Mesh(new THREE.PlaneGeometry(L, 1.5), slat); sl.position.set((x0 + x1) / 2, Y + 0.85, (z0 + z1) / 2); sl.rotation.y = a; sl.material.side = THREE.DoubleSide; G.add(sl);   // Sichtschutz-Streifen
+    for (let i = 0; i <= n; i++) { const k = i / n; bx(G, 0.08, 2.2, 0.08, x0 + (x1 - x0) * k, Y + 1.1, z0 + (z1 - z0) * k, pm); }
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, L, 6), pm); rail.rotation.z = Math.PI / 2; rail.rotation.y = a; rail.position.set((x0 + x1) / 2, Y + 2.08, (z0 + z1) / 2); G.add(rail);
+    col(Math.min(x0, x1) - 0.12, Math.min(z0, z1) - 0.12, Math.max(x0, x1) + 0.12, Math.max(z0, z1) + 0.12, 2.2); };
+  fence(401, 434.5, 446, 434.5); fence(401, 457.5, 446, 457.5); fence(401, 434.5, 401, 457.5); fence(446, 434.5, 446, 440); fence(446, 452, 446, 457.5);
+  // Wohnwagen (laengs x), Tuer auf der Hofseite (-z)
+  const V = new THREE.Group(); V.position.set(SPOT.van[0], Y, SPOT.van[1]); G.add(V);
+  const vt = ctex(512, 256, (g, w, h) => { g.fillStyle = '#e9e5dc'; g.fillRect(0, 0, w, h); const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(70,60,40,0.35)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#8a5a34'; g.fillRect(0, h * 0.58, w, 14); g.fillStyle = '#c98a3e'; g.fillRect(0, h * 0.58 + 16, w, 6);
+    for (let i = 0; i < 26; i++) { g.fillStyle = 'rgba(90,80,60,' + (0.05 + Math.random() * 0.12) + ')'; g.fillRect(Math.random() * w, h * 0.62 + Math.random() * h * 0.3, 2 + Math.random() * 3, 10 + Math.random() * 40); } });
+  const vb = new THREE.Mesh(new THREE.BoxGeometry(7.0, 2.35, 2.4), MS('#ffffff', 0.55, 0, { map: vt })); vb.position.y = 1.62; vb.castShadow = vb.receiveShadow = true; V.add(vb);
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 7.0, 16, 1, false, 0, Math.PI), MS('#d8d3c8', 0.6)); roof.rotation.z = Math.PI / 2; roof.rotation.x = Math.PI / 2; roof.scale.set(1, 1, 0.22); roof.position.y = 2.79; roof.castShadow = true; V.add(roof);
+  const glass = MS('#1a2026', 0.12, 0.5), frame = MS('#cfc8bb', 0.6), warm = new THREE.MeshStandardMaterial({ color: srgb('#2a2116'), emissive: srgb('#ffb45a'), emissiveIntensity: 0.0, roughness: 0.3 });
+  for (const [x, w] of [[-2.2, 1.4], [1.9, 1.1]]) { bx(V, w + 0.12, 0.82, 0.06, x, 1.95, -1.21, frame); const wi = bx(V, w, 0.7, 0.07, x, 1.95, -1.22, warm); W3.glow.push(wi); }
+  bx(V, 1.6, 0.7, 0.07, -0.5, 1.95, 1.22, glass);
+  bx(V, 0.72, 1.9, 0.07, 2.95 - 3.0 + 3.0, 1.38, -1.22, MS('#d9d3c6', 0.5)); bx(V, 0.36, 0.5, 0.08, 2.95, 1.9, -1.24, glass);   // Tuer
+  bx(V, 0.9, 0.16, 0.5, 2.95, 0.34, -1.45, MS('#7b7f85', 0.5, 0.6));   // Stufe
+  for (const sx of [-0.4, 0.4]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 18), MS('#151515', 0.9)); wh.rotation.x = Math.PI / 2; wh.position.set(sx, 0.36, -1.18); V.add(wh); const w2 = wh.clone(); w2.position.z = 1.18; V.add(w2); }
+  bx(V, 7.2, 0.18, 2.2, 0, 0.52, 0, MS('#2b2d30', 0.8, 0.4));
+  const dbar = bx(V, 1.4, 0.1, 0.1, -4.2, 0.55, 0, MS('#3a3c40', 0.5, 0.7)); dbar.rotation.y = 0;
+  bx(V, 0.3, 0.55, 0.3, -4.85, 0.28, 0, MS('#3a3c40', 0.6, 0.5));
+  // Markise ueber der Tuer
+  const aw = ctex(256, 64, (g, w, h) => { for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#2f5d4a' : '#e8e1cf'; g.fillRect(i * 16, 0, 16, h); } });
+  const awn = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.2), MS('#ffffff', 0.85, 0, { map: aw, side: THREE.DoubleSide })); awn.rotation.x = -Math.PI / 2 + 0.22; awn.position.set(1.2, 2.55, -2.3); awn.castShadow = true; V.add(awn);
+  for (const x of [-0.8, 3.2]) bx(V, 0.05, 2.45, 0.05, x, 1.22, -3.3, pm);
+  // Campingstuehle + Kiste unter der Markise
+  const chairM = MS('#38424a', 0.8);
+  for (const [x, r] of [[0.2, 0.4], [1.6, -0.3]]) { const c = new THREE.Group(); c.position.set(x, 0, -2.6); c.rotation.y = r; bx(c, 0.55, 0.05, 0.5, 0, 0.45, 0, chairM); bx(c, 0.55, 0.55, 0.05, 0, 0.72, 0.25, chairM); for (const [a, b] of [[-0.25, -0.22], [0.25, -0.22], [-0.25, 0.22], [0.25, 0.22]]) bx(c, 0.03, 0.45, 0.03, a, 0.22, b, pm); V.add(c); }
+  bx(V, 0.6, 0.4, 0.4, 0.9, 0.2, -2.9, MS('#5a4630', 0.85));
+  col(SPOT.van[0] - 3.6, SPOT.van[1] - 1.25, SPOT.van[0] + 3.6, SPOT.van[1] + 1.25, 3);
+  // Lichterkette zwischen Markise und Carport
+  const bulbM = new THREE.MeshStandardMaterial({ color: srgb('#fff1cc'), emissive: srgb('#ffc874'), emissiveIntensity: 0.25 });
+  for (let i = 0; i <= 14; i++) { const k = i / 14, x = SPOT.van[0] + 1.2 + k * 16, z = 444.6 - Math.sin(k * Math.PI) * 0.4, y = Y + 2.45 - Math.sin(k * Math.PI) * 0.35;
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), bulbM); b.position.set(x, y, z); G.add(b); }
+  W3.bulbM = bulbM;
+  // Carport ueber den Growboxen
+  const cpM = MS('#4d5257', 0.5, 0.6), roofT = ctex(64, 256, (g, w, h) => { for (let y = 0; y < h; y++) { const v = 150 + Math.sin(y / 5) * 40; g.fillStyle = 'rgb(' + v + ',' + (v + 4) + ',' + (v + 6) + ')'; g.fillRect(0, y, w, 1); } }, true);
+  roofT.repeat.set(1, 4);
+  for (const x of [431.6, 436.8, 442.0]) for (const z of [440.6, 450.4]) bx(G, 0.12, 2.9, 0.12, x, Y + 1.45, z, cpM);
+  const cr = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.06, 10.6), MS('#ffffff', 0.4, 0.3, { map: roofT, transparent: true, opacity: 0.86 })); cr.position.set(436.8, Y + 2.95, 445.5); cr.castShadow = true; G.add(cr);
+  // Growboxen (Modell kommt nachgeladen); Plaetze markieren
+  for (let i = 0; i < SPOT.boxes.length; i++) { const [x, z] = SPOT.boxes[i]; const pad = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7).rotateX(-Math.PI / 2), MS('#3b3d40', 0.9)); pad.position.set(x, Y + 0.025, z); pad.receiveShadow = true; G.add(pad);
+    W3.boxes[i] = { x, z, pad, g: null, mx: null, act: [], ry: z < 445.5 ? 0 : Math.PI }; }
+  // Mischtisch (erst sichtbar, wenn freigeschaltet)
+  const B2 = new THREE.Group(); B2.position.set(SPOT.bench[0], Y, SPOT.bench[1] - 0.8); G.add(B2); W3.bench = B2;
+  const wood = MS('#6b4a2e', 0.75), steel = MS('#a9adb2', 0.3, 0.8);
+  bx(B2, 2.4, 0.08, 0.9, 0, 0.94, 0, steel); for (const [a, b] of [[-1.1, -0.38], [1.1, -0.38], [-1.1, 0.38], [1.1, 0.38]]) bx(B2, 0.06, 0.92, 0.06, a, 0.46, b, steel); bx(B2, 2.3, 0.04, 0.8, 0, 0.28, 0, wood);
+  const jarM = new THREE.MeshStandardMaterial({ color: srgb('#cfe8ff'), transparent: true, opacity: 0.45, roughness: 0.05, metalness: 0.1 });
+  for (let i = 0; i < 5; i++) { const j = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.2, 12), jarM); j.position.set(-0.9 + i * 0.18, 1.08, -0.25); B2.add(j); const f = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 12), MS(['#7fd38a', '#ffcf5a', '#e9e5dc', '#a98bff', '#c98a3e'][i], 0.6)); f.position.set(-0.9 + i * 0.18, 1.03, -0.25); B2.add(f); }
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.15, 0.14, 20, 1, true), steel); bowl.position.set(0.2, 1.05, 0.05); B2.add(bowl);
+  bx(B2, 0.34, 0.05, 0.26, 0.75, 0.99, 0.1, MS('#22262a', 0.4, 0.5));
+  const lampM = new THREE.MeshStandardMaterial({ color: srgb('#fff3d6'), emissive: srgb('#ffe2a8'), emissiveIntensity: 0.6 }); bx(B2, 0.05, 0.6, 0.05, 1.0, 1.26, 0.3, steel); bx(B2, 0.3, 0.06, 0.18, 0.85, 1.56, 0.25, lampM);
+  for (let i = 0; i < 3; i++) bx(B2, 0.4, 0.28, 0.3, -1.6, 0.14 + i * 0.29, 0.1 - i * 0.03, MS('#7a5b3a', 0.85));
+  col(SPOT.bench[0] - 1.25, SPOT.bench[1] - 1.3, SPOT.bench[0] + 1.25, SPOT.bench[1] - 0.3, 1.1);
+  // Labor-Container (Ausbau)
+  const L = new THREE.Group(); L.position.set(SPOT.lab[0], Y, SPOT.lab[1]); G.add(L); W3.lab = L;
+  const ct = ctex(256, 128, (g, w, h) => { g.fillStyle = '#3e5f73'; g.fillRect(0, 0, w, h); for (let x = 0; x < w; x += 8) { g.fillStyle = x % 16 ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.06)'; g.fillRect(x, 0, 4, h); } for (let i = 0; i < 30; i++) { g.fillStyle = 'rgba(120,70,40,' + Math.random() * 0.4 + ')'; g.fillRect(Math.random() * w, Math.random() * h, 3 + Math.random() * 8, 2 + Math.random() * 14); } });
+  bx(L, 6.06, 2.59, 2.44, 0, 1.3, 0, MS('#ffffff', 0.6, 0.4, { map: ct }));
+  bx(L, 0.06, 2.3, 2.2, 3.05, 1.25, 0, MS('#35505f', 0.55, 0.5)); bx(L, 0.1, 0.06, 2.0, 3.1, 1.3, 0, MS('#888', 0.4, 0.8));
+  const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.2, 12), steel); vent.position.set(-1.8, 3.1, 0.4); L.add(vent); bx(L, 0.6, 0.1, 0.6, -1.8, 3.75, 0.4, steel);
+  const labLamp = bx(L, 0.5, 0.18, 0.12, 3.14, 2.5, 0, new THREE.MeshStandardMaterial({ color: srgb('#ddd'), emissive: srgb('#9fd0ff'), emissiveIntensity: 0.7 }));
+  W3.labCol = () => col(SPOT.lab[0] - 3.05, SPOT.lab[1] - 1.25, SPOT.lab[0] + 3.05, SPOT.lab[1] + 1.25, 3);
+  L.visible = false;
+  // Parkplatz-Markierung fuer das Auto
+  refreshHideout(true);
+  try { loadGrowModel(); } catch (e) { LOG(e); }
+}
+function refreshHideout(first) {
+  if (!W3.G) return; const s = S(); if (!s) return;
+  const n = boxCount(); for (let i = 0; i < W3.boxes.length; i++) { const b = W3.boxes[i]; if (b.g) b.g.visible = i < n; b.pad.visible = i < n; }
+  W3.bench.visible = s.upg.mix >= 1 || s.ch >= 1; if (W3.lab) { const on = s.upg.labor >= 1; if (on && !W3.lab.visible && !W3.labColDone) { W3.labColDone = 1; try { W3.labCol(); } catch (e) {} } W3.lab.visible = on; }
+}
+function loadGrowModel() {
+  const el = document.getElementById('p235growData'); const src = el && el.dataset.src || 'p235-growbox.txt';
+  fetch(src).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+    .then(t => new THREE.GLTFLoader().parse(b64bytes(t.trim()).buffer, '', g => { try {
+      g.scene.traverse(o => { if (o.isMesh) { o.material = cheapMat(o.material); o.castShadow = true; o.receiveShadow = true; } });
+      W3.grow = g; W3.growClip = g.animations.find(a => /Growth/i.test(a.name)) || g.animations[0]; W3.fanClip = g.animations.find(a => /Fan/i.test(a.name));
+      for (let i = 0; i < W3.boxes.length; i++) { const b = W3.boxes[i], m = THREE.SkeletonUtils.clone(g.scene); m.position.set(b.x, HQ.Y + 0.03, b.z); m.rotation.y = b.ry; W3.G.add(m); b.g = m;
+        b.mx = new THREE.AnimationMixer(m); if (W3.growClip) { const a = b.mx.clipAction(W3.growClip); a.play(); a.paused = true; b.grow = a; } if (W3.fanClip) { const f = b.mx.clipAction(W3.fanClip); f.play(); b.fan = f; } }
+      U.n.grow = W3.boxes.length; U.n.growDur = W3.growClip ? +W3.growClip.duration.toFixed(2) : 0; refreshHideout();
+    } catch (e) { LOG(e); } }, e => LOG(e))).catch(e => LOG(e));
+}
+// Figuren (vorhandene Passanten-Modelle + Figurendateien)
+function npcAt(id, at, kind, fig, face) {
+  let n = W3.npcs[id];
+  if (!n) { if (typeof PEOPLE === 'undefined' || !PEOPLE.length) return null; let sd = 11 + kind * 17; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    const p = makePerson(kind, r); n = W3.npcs[id] = { p, at: null, fig }; scene.add(p.root); }
+  if (at && (!n.at || n.at[0] !== at[0] || n.at[1] !== at[1])) { n.at = at; n.p.root.position.set(at[0], groundAt(at[0], at[1]), at[1]); }
+  n.face = face; n.want = true; return n;
+}
+function npcTick(dt) {
+  const [x, z] = pos();
+  for (const id in W3.npcs) { const n = W3.npcs[id], r = n.p.root; const on = n.want && n.at && Math.hypot(x - n.at[0], z - n.at[1]) < 90; r.visible = on; n.want = false; if (!on) continue;
+    r.position.y = groundAt(n.at[0], n.at[1]);
+    const ty = n.face !== undefined && Math.hypot(x - n.at[0], z - n.at[1]) > 12 ? n.face : Math.atan2(x - n.at[0], z - n.at[1]); let d = ty - r.rotation.y; while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832; r.rotation.y += d * Math.min(1, dt * 4);
+    n.p.mixer.update(dt);
+    if (!n.p.heroRig && !n.figTry && n.fig) { const e = typeof FIG !== 'undefined' && FIG.npc && FIG.npc[n.fig]; if (e) { n.figTry = 1; try { figRig(n.p, e.g, e.mn, e.mx, 1); } catch (er) {} } }
+    if (n.p.heroRig) { try { P186.go = 1; heroRetarget(n.p.heroRig); } catch (er) {} } }
+}
+function beacon(id, p, col) { let b = W3.beac[id]; if (!p) { if (b) b.visible = false; return; } if (!b) b = W3.beac[id] = makeBeacon(col || '#a35cff'); b.position.set(p[0], groundAt(p[0], p[1]), p[1]); b.visible = true; }
+// ---- Anbau ----
+const growSec = () => 300 * (1 - 0.12 * upLv('licht'));
+function boxState(i) { const s = S(), b = s.boxes[i]; if (!b) return 'leer'; if (b.ready) return 'reif'; return b.thirst ? 'durst' : 'waechst'; }
+function boxProg(i) { const b = S().boxes[i]; if (!b) return 0; return clamp(b.g / b.dur, 0, 1); }
+function plant(i) { const s = S(); if (s.boxes[i]) return false;
+  if (s.stash.samen < 1 || s.stash.duenger < 1) { toast('Du brauchst 1 ' + SUP.samen.n + ' und 1 ' + SUP.duenger.n + ' (Menü U · Herstellung)'); return false; }
+  s.stash.samen--; s.stash.duenger--; s.boxes[i] = { g: 0, dur: s.ch <= 0 ? 150 : growSec(), thirst: false, tw: rnd(0.38, 0.62), care: 1, ready: false, miss: 0 };
+  stat('planted'); playClickSafe(); toast('Eingepflanzt – wächst ca. ' + fmtT(growSec())); cnt('plant'); save(); return true; }
+function water(i) { const b = S().boxes[i]; if (!b || !b.thirst) return false; b.thirst = false; b.tw = 2; b.care = clamp(b.care + (b.miss < 30 ? 0.5 : 0), 0, 1.5); playClickSafe(); toast('Gegossen – die Pflanze erholt sich'); cnt('water'); save(); return true; }
+function harvest(i) { const s = S(), b = s.boxes[i]; if (!b || !b.ready) return false;
+  const n = 8 + 2 * upLv('licht') + (b.care >= 1.4 ? 2 : 0), q = clamp(1.5 + upLv('erde') + (b.care >= 1.4 ? 1.2 : b.care >= 1 ? 0.6 : 0) - (b.miss > 60 ? 1 : 0), 1, 5);
+  mixQ('kraut', n, q); s.stash.kraut += n; s.boxes[i] = null; stat('harvest', n); addRep(n * 2); playClickSafe(); toast('Geerntet: ' + n + ' ' + PROD.kraut.n + ' ' + qStars(q)); cnt('harvest', n); save(); return true; }
+function mixQ(k, n, q) { const s = S(), have = s.stash[k]; s.q[k] = have + n > 0 ? (s.q[k] * have + q * n) / (have + n) : q; }
+function stepGrow(dt) {
+  const s = S();
+  for (let i = 0; i < s.boxes.length; i++) { const b = s.boxes[i]; if (!b || b.ready) continue;
+    if (b.thirst) { b.miss += dt; if (b.miss > 30) b.care = Math.max(0.4, b.care - dt * 0.004); continue; }
+    b.g += dt; if (b.tw < 1 && b.g / b.dur >= b.tw) { b.thirst = true; b.miss = 0; if (dist(SPOT.boxes[i]) > 40) toast('Eine Pflanze im Versteck braucht Wasser'); }
+    if (b.g >= b.dur) { b.ready = true; if (dist(SPOT.boxes[i]) > 40) banner('ERNTE BEREIT', 'Im Versteck ist Nebelkraut erntereif', 4, 'ok'); } }
+}
+function playClickSafe() { try { playClick(); } catch (e) {} }
+// ---- Verarbeitung: Timing-Mischen (3 Runden), danach laeuft die Charge von selbst ----
+function canCook(k) { const s = S(), R = RECIPE[k]; if (s.upg[R.need] < 1) return 'Noch nicht freigeschaltet'; for (const i in R.inp) if (s.stash[i] < R.inp[i]) return 'Zu wenig ' + (PROD[i] || SUP[i]).n; if (s.jobs.some(j => j.k === k)) return 'Läuft schon'; return ''; }
+function cookStart(k, bonus) {
+  const s = S(), R = RECIPE[k], why = canCook(k); if (why) { toast(why); return false; }
+  for (const i in R.inp) s.stash[i] -= R.inp[i];
+  const lv = s.upg[R.need], q = clamp(s.q.kraut * 0.6 + 1 + (lv - 1) + bonus, 1, 5);
+  let sec = R.sec * (lv > 1 ? 0.7 : 1); if (k === 'stern') { try { if (P5() && P5().owns('halle')) sec *= 0.75; } catch (e) {} }
+  s.jobs.push({ k, t: sec, dur: sec, q, out: R.out }); addSusp(k === 'stern' ? 2 : 1); save();
+  toast(PROD[k].n + ': Charge läuft (' + fmtT(sec) + ')'); cnt('cook_' + k); return true; }
+function stepJobs(dt) { const s = S(); for (const j of s.jobs.slice()) { j.t -= dt; if (j.t > 0) continue; s.jobs.splice(s.jobs.indexOf(j), 1); mixQ(j.k, j.out, j.q); s.stash[j.k] += j.out; stat('made_' + j.k, j.out); addRep(j.out * (j.k === 'stern' ? 10 : 4)); cnt('made_' + j.k, j.out);
+  if (dist(SPOT.bench) > 30) banner('CHARGE FERTIG', j.out + ' ' + PROD[j.k].n + ' ' + qStars(j.q) + ' im Versteck', 4, 'ok'); else toast('Fertig: ' + j.out + ' ' + PROD[j.k].n); save(); } }
+// ---- Einkauf (Lieferung ins Versteck, per Kurier) ----
+function buySup(k, n) { const c = SUP[k].price * n; if (!payAny(c, n + '× ' + SUP[k].n)) return false; S().stash[k] += n; toast(n + '× ' + SUP[k].n + ' liegt im Versteck'); return true; }
+function buyUpg(k) { const s = S(), U2 = UPG[k], l = s.upg[k]; if (l >= U2.lv.length - 1) return false; const c = U2.cost[l + 1]; if (!payAny(c, U2.n)) return false; s.upg[k] = l + 1; addRep(c / 40); refreshHideout(); toast(U2.n + ': ' + U2.txt(U2.lv[l + 1])); cnt('upg_' + k); save(); return true; }
+// ---- Tasche: Ware aus dem Versteck mitnehmen / zuruecklegen (nur am Wohnwagen) ----
+const atHome = () => dist(SPOT.door) < 9 || dist(SPOT.bench) < 9 || dist(SPOT.park) < 9;
+function pack(k, n) { const s = S(); if (!atHome()) { toast('Das geht nur im Versteck'); return false; } n = Math.min(n, s.stash[k], bagCap() - bagUsed()); if (n <= 0) { toast(bagUsed() >= bagCap() ? 'Tasche voll' : 'Nichts mehr da'); return false; }
+  const bq = s.bag[k] ? (s.bq[k] * s.bag[k] + s.q[k] * n) / (s.bag[k] + n) : s.q[k]; s.bag[k] += n; s.bq[k] = bq; s.stash[k] -= n; cnt('pack', n); save(); return true; }
+function unpack(k) { const s = S(); if (!atHome()) { toast('Das geht nur im Versteck'); return false; } const n = s.bag[k]; if (!n) return false; mixQ(k, n, s.bq[k]); s.stash[k] += n; s.bag[k] = 0; save(); return true; }
+// ---- Kundschaft: Anfragen per Handy, Treffpunkt am Strassenrand, Uebergabe ----
+function custOf(id) { const s = S(); if (!s.cust[id]) { const c = CUST.find(q => q[0] === id); s.cust[id] = { trust: 40, n: 0, last: 0, std: c[4] >= 3 ? 3 : 2 }; } return s.cust[id]; }
+const unlockedCust = () => { const s = S(), r = rankIdx(); return CUST.filter(c => c[0] === 'sina' || (s.ch >= 1 && (c[3] !== 'stern' || s.upg.labor >= 1) && (c[3] !== 'funken' || s.upg.mix >= 1) && (CUST.indexOf(c) < 5 + r * 3))); };
+function meetSpot(dk) { const c = DIST[dk].c; for (let t = 0; t < 8; t++) { const x = c[0] + rnd(-110, 110), z = c[1] + rnd(-90, 90); const r = msnRoad(x, z); if (Math.hypot(r[0] - x, r[1] - z) < 60) { const q = rnNear(r[0], r[1], 30); let nm = q && q.e && q.e.name || ''; const p = p221Near(r[0] + (q ? (r[0] - q.x) : 0) * 0.0, r[1], 6); return { x: p[0], z: p[1], street: nm }; } } return { x: c[0], z: c[1], street: '' }; }
+function priceOf(k, dk, q) { const T = S().turf[dk], ctrl = T.me >= 50 && T.me > T.kob ? 1.15 : T.kob > 60 ? 0.9 : 1; return PROD[k].base * (0.65 + 0.14 * q) * ctrl * (1 + 0.04 * rankIdx()) * (S().crown ? 1.1 : 1); }
+function newOrder(force, fq, fk) {
+  const s = S(), L = unlockedCust().filter(c => !s.orders.some(o => o.c === c[0]) && !(s.deal && s.deal.c === c[0])); if (!L.length) return null;
+  const c = force ? CUST.find(q => q[0] === force) : pick(L), cu = custOf(c[0]), k = fk || c[3];
+  const qty = force ? (fq || 4) : Math.max(2, Math.round(rint(3, 8) * (k === 'stern' ? 0.6 : 1) * (1 + cu.trust / 150) * (1 + rankIdx() * 0.15)));
+  const sp = meetSpot(c[2]), p = priceOf(k, c[2], S().q[k] || 2) * qty;
+  const o = { id: 'o' + now().toString(36) + rint(10, 99), c: c[0], name: c[1], dk: c[2], k, qty, pay: Math.round(p), x: sp.x, z: sp.z, street: sp.street, exp: now() + (force ? 30 : 7) * 60000, fig: c[4] };
+  s.orders.push(o); if (!force) { banner('NACHRICHT VON ' + c[1].toUpperCase(), qty + '× ' + PROD[k].n + ' · ' + DIST[c[2]].n + (sp.street ? ', ' + sp.street : '') + ' · ' + eur(o.pay), 6, 'info'); try { playClick(); } catch (e) {} }
+  save(); return o; }
+function accept(oid, haggle) {
+  const s = S(), o = s.orders.find(q => q.id === oid); if (!o) return false; if (s.deal) { toast('Du hast schon eine Übergabe offen'); return false; }
+  if (haggle) { const cu = custOf(o.c), ch = 0.45 + cu.trust / 250 - (o.k === 'stern' ? 0.1 : 0); if (Math.random() > ch) { cu.trust = clamp(cu.trust - 8, 0, 100); s.orders.splice(s.orders.indexOf(o), 1); toast(o.name + ': „Vergiss es. Dann kauf ich woanders.“'); save(); return false; } o.pay = Math.round(o.pay * 1.2); toast(o.name + ': „Na gut. Aber die Ware muss stimmen.“'); }
+  s.orders.splice(s.orders.indexOf(o), 1); s.deal = Object.assign(o, { t0: now(), lim: Math.round(180 + dist([o.x, o.z]) / 7) }); setWaypoint(o.x, o.z); save();
+  toast('Treffpunkt im Navi: ' + o.name + (o.street ? ' · ' + o.street : '')); return true; }
+function dropDeal(why) { const s = S(), o = s.deal; if (!o) return; s.deal = null; setWaypoint(null); const cu = custOf(o.c); cu.trust = clamp(cu.trust - 12, 0, 100); if (why) toast(why); save(); }
+function handover() {
+  const s = S(), o = s.deal; if (!o) return false;
+  if (wantedStars() > 0) { toast(o.name + ': „Bist du irre? Hier sind Bullen!“'); return true; }
+  if (o.any) return handoverAny(o);
+  if (s.bag[o.k] < o.qty) { toast('Du hast nur ' + s.bag[o.k] + '/' + o.qty + ' ' + PROD[o.k].n + ' dabei (im Versteck einpacken)'); return true; }
+  // Zivilfahnder? (steigt mit Verdacht, nie beim ersten Kunden)
+  const risk = o.c === 'sina' && s.st.deals === undefined ? 0 : Math.max(0, (s.susp - 25) / 260);
+  if (Math.random() < risk) { s.bag[o.k] -= o.qty; s.deal = null; setWaypoint(null); stat('zivi'); addSusp(8); WANTED.heat = Math.max(WANTED.heat, 0) + 2.2; WANTED.lostT = 0;
+    banner('ZIVILFAHNDER!', 'Das war kein Kunde. Ware weg – hau ab und häng die Polizei ab!', 6, 'bad'); logEv('Zivilfahnder bei ' + o.name + ' – Ware beschlagnahmt', false); save(); return true; }
+  const cu = custOf(o.c), q = s.bq[o.k], ok = q >= cu.std - 0.3; let pay = o.pay * (ok ? 1 : 0.75) * (q >= 4 ? 1.1 : 1);
+  s.bag[o.k] -= o.qty; s.deal = null; setWaypoint(null);
+  earnDirty(pay, o.qty + '× ' + PROD[o.k].n + ' an ' + o.name); cu.trust = clamp(cu.trust + (ok ? 8 : -6) + (q >= 4 ? 4 : 0), 0, 100); cu.n++; cu.last = now();
+  stat('deals'); addRep(pay / 8); addSusp(1.5 + o.qty * 0.15); turfAdd(o.dk, 2.5);
+  if (o.c !== 'sina') P221.WHO['k_' + o.c] = [o.name, '#d8d0c0']; say([[o.c === 'sina' ? 'sina' : 'k_' + o.c, ok ? pick(['Passt. Bis zum nächsten Mal.', 'Gute Ware. Ich erzähl’s weiter.', 'Sauber. Danke.']) : pick(['Hm. Letztes Mal war’s besser.', 'Das ist aber nicht die Qualität, die ich wollte.'])]]);
+  logEv('Übergabe an ' + o.name + ': +' + eur(pay), true); cnt('deal'); cnt('deal_' + o.k); if (o.c === 'sina') cnt('sina'); save(); return true;
+}
+function stepOrders(dt) { const s = S(), t = now();
+  s.orders = s.orders.filter(o => o.exp > t);
+  if (s.deal && (now() - s.deal.t0) / 1000 > s.deal.lim) dropDeal(s.deal.name + ' hat zu lange gewartet und ist weg.');
+  if (s.ch < 1 || s.raid || s.finale) return;
+  s.ordT -= dt; const max = 2 + Math.min(3, rankIdx()); if (s.ordT <= 0) { s.ordT = rnd(70, 140) / (1 + rankIdx() * 0.15); if (s.orders.length < max) newOrder(); } }
+// ---- Viertel (Einfluss gegen die Kobras) ----
+function turfAdd(dk, n) { const T = S().turf[dk]; T.me = clamp(T.me + n, 0, 100); if (T.me + T.kob > 100) T.kob = Math.max(0, 100 - T.me); }
+const ruled = () => Object.keys(DIST).filter(k => { const T = S().turf[k]; return T.me >= 60 && T.me > T.kob; });
+function presence(dk) { if (!payAny(2500, 'Präsenz zeigen: ' + DIST[dk].n)) return false; turfAdd(dk, 10); addSusp(4); stat('presence'); toast('Deine Leute zeigen Präsenz im ' + DIST[dk].n); cnt('presence'); save(); return true; }
+function stepTurf(min) { const s = S(); for (const k in s.turf) { const T = s.turf[k], dl = s.dealers.filter(d => d.dk === k && !d.jail).length;
+  T.kob = clamp(T.kob + (s.ch >= 2 ? 0.35 : 0) * min * (dl ? 0.6 : 1), 0, 100 - T.me * 0.5); T.me = clamp(T.me - 0.15 * min * (dl ? 0 : 1), 0, 100); if (T.me + T.kob > 100) T.kob = 100 - T.me; } }
+// ---- Dealer ----
+function stepPool() { const s = S(); if (now() > s.poolT || s.pool.length < 2) { s.pool = Array.from({ length: 4 }, () => { const sk = rint(1, 5); return { id: 'd' + now().toString(36) + rint(100, 999), name: pick(DNAMES), sk, cut: 0.32 - sk * 0.025, fee: 400 + sk * 250 }; }); s.poolT = now() + 12 * 60000; } }
+const dealerMax = () => [0, 0, 1, 3, 5, 6][rankIdx()] + (S().ch >= 2 ? 1 : 0);
+function hireD(id, dk) { const s = S(), p = s.pool.find(q => q.id === id); if (!p) return false; if (s.dealers.length >= dealerMax()) { toast('Mehr Dealer gibt es mit höherem Rang'); return false; }
+  if (!payAny(p.fee, 'Dealer ' + p.name)) return false; s.pool.splice(s.pool.indexOf(p), 1); s.dealers.push(Object.assign(p, { dk: dk || 'alt', stock: { kraut: 0, funken: 0, stern: 0 }, q: { kraut: 1, funken: 1, stern: 1 }, cash: 0, sold: 0, jail: 0 }));
+  toast(p.name + ' arbeitet jetzt für dich im ' + DIST[dk || 'alt'].n); cnt('dealer'); save(); return true; }
+function giveD(id, k, n) { const s = S(), d = s.dealers.find(q => q.id === id); if (!d) return false; if (!atHome()) { toast('Ware übergeben geht nur im Versteck'); return false; } n = Math.min(n, s.stash[k]); if (n <= 0) return false;
+  d.q[k] = d.stock[k] ? (d.q[k] * d.stock[k] + s.q[k] * n) / (d.stock[k] + n) : s.q[k]; d.stock[k] += n; s.stash[k] -= n; cnt('give', n); save(); return true; }
+function collectD() { const s = S(); let sum = 0; for (const d of s.dealers) { sum += d.cash; d.cash = 0; } if (sum > 0) { earnDirty(sum, 'Dealer-Kasse'); cnt('collect', sum); save(); } return sum; }
+function stepDealers(min) { const s = S();
+  for (const d of s.dealers) { if (d.jail > 0) { d.jail -= min; if (d.jail <= 0) { d.jail = 0; logEv(d.name + ' ist wieder draußen', true); } continue; }
+    const tot = d.stock.kraut + d.stock.funken + d.stock.stern; if (!tot) continue;
+    let cap = (1.5 + d.sk * 0.9) * min * (1 + s.turf[d.dk].me / 120);
+    for (const k of ['stern', 'funken', 'kraut']) { const n = Math.min(d.stock[k], Math.floor(cap + Math.random())); if (n <= 0) continue; cap -= n; d.stock[k] -= n; const v = priceOf(k, d.dk, d.q[k]) * n; d.cash += v * (1 - d.cut); d.sold += n; stat('dsold', n); addRep(v / 25); turfAdd(d.dk, n * 0.25); addSusp(n * 0.05); }
+    const T = s.turf[d.dk], risk = (0.006 + s.susp / 3500 + (T.kob > T.me ? 0.01 : 0)) * min;
+    if (Math.random() < risk) { if (Math.random() < 0.55) { d.jail = 10; d.stock = { kraut: 0, funken: 0, stern: 0 }; d.cash = 0; addSusp(6); banner('DEALER FESTGENOMMEN', d.name + ' sitzt 10 Minuten. Ware und Kasse sind weg.', 5, 'bad'); logEv(d.name + ' festgenommen', false); stat('djail'); }
+      else { const lost = Math.round(d.cash * 0.6); d.cash -= lost; for (const k in d.stock) d.stock[k] = Math.floor(d.stock[k] * 0.5); T.kob = clamp(T.kob + 5, 0, 100); banner('KOBRAS SCHLAGEN ZU', d.name + ' wurde im ' + DIST[d.dk].n + ' ausgeraubt', 5, 'bad'); logEv(d.name + ' von den Kobras ausgeraubt', false); stat('drob'); } } }
+}
+// ---- Verdacht, Razzia ----
+function stepSusp(min) { const s = S(); s.susp = clamp(s.susp - 0.5 * min - (wantedStars() ? 0 : 0.2 * min), 0, 100);
+  if (!s.raid && s.ch >= 2 && !s.finale && s.susp >= 55 && Math.random() < (s.susp - 50) / 260 * min) startRaid(false); }
+function startRaid(scripted) { const s = S(); s.raid = { t: 90, scripted: !!scripted }; banner('RAZZIA IN 90 SEKUNDEN', 'Ein Tipp aus dem Revier: Die Polizei kommt ins Versteck. Schaff die Ware weg!', 8, 'cop'); try { setWaypoint(SPOT.door[0], SPOT.door[1]); } catch (e) {} logEv('Razzia angekündigt', null); save(); }
+function hideAll() { const s = S(); if (!s.raid) return false; for (const k of ['kraut', 'funken', 'stern']) { s.hid[k] += s.stash[k]; s.stash[k] = 0; } s.raid.hidden = true; toast('Ware weggeschafft – jetzt nichts wie weg hier!'); cnt('hide'); save(); return true; }
+function stepRaid(dt) { const s = S(), R = s.raid; if (!R) return; R.t -= dt; if (R.t > 0) return; s.raid = null; setWaypoint(null);
+  const keep = s.upg.fach >= 1 ? 0.85 : 0.35; let lost = 0;
+  for (const k of ['kraut', 'funken', 'stern']) { const n = Math.round(s.stash[k] * (1 - keep)); lost += n; s.stash[k] -= n; s.stash[k] += s.hid[k]; s.hid[k] = 0; }
+  const fine = Math.round(Math.min(s.dirty, 1500 + s.dirty * 0.15)); s.dirty -= fine; s.susp = Math.max(0, s.susp - 35); stat('raid');
+  const here = dist(SPOT.door) < 40; if (here) { WANTED.heat = Math.max(WANTED.heat, 0) + 2.2; WANTED.lostT = 0; }
+  banner('RAZZIA', (R.hidden ? 'Die Beamten finden fast nichts.' : lost + ' Einheiten beschlagnahmt.') + ' Schwarzgeld −' + eur(fine) + (here ? ' · Sie haben dich gesehen!' : ''), 7, 'bad');
+  logEv('Razzia: ' + lost + ' Einheiten, ' + eur(fine) + ' weg', false); cnt(R.hidden ? 'raidok' : 'raidfail'); cnt('raid'); save(); }
+// ---- Schwarzgeld unterbringen (ueber APEX-Firmen, abstrakt) ----
+function washInfo() { let firms = 0; try { const p = P5(); if (p) firms = ['hq', 'lager', 'halle', 'logistik', 'garage'].filter(k => p.owns(k)).length; } catch (e) {}
+  const fee = firms ? Math.max(0.1, 0.25 - 0.03 * firms) : 0.35, lim = 5000 + firms * 6000; return { firms, fee, lim, left: Math.max(0, lim - (now() - S().washT < 300000 ? S().washed : 0)) }; }
+function wash(n) { const s = S(), I = washInfo(); n = Math.min(n, s.dirty, I.left); if (n <= 0) { toast(I.left <= 0 ? 'Mehr geht erst in ein paar Minuten (Limit je 5 min)' : 'Kein Schwarzgeld'); return false; }
+  if (now() - s.washT >= 300000) { s.washT = now(); s.washed = 0; } s.washed += n; s.dirty -= n; const net = Math.round(n * (1 - I.fee));
+  addMoney(net, I.firms ? 'Einnahmen APEX-Firmen' : 'Bargeld untergebracht'); addSusp(n / 5000 * (I.firms ? 1 : 2.5)); stat('washed', n); logFin(-n, 'Untergebracht: ' + eur(net) + ' sauber'); cnt('wash', n); save(); return true; }
+// ---- Geschichte "Schattenhandel": 6 Kapitel ----
+// Zaehler: cnt(k, n) erhoeht s.cnt[k]; Ziele vergleichen mit dem Stand beim Kapitelstart (s.base).
+function cnt(k, n) { const s = S(); if (!s) return; s.cnt[k] = (s.cnt[k] || 0) + (n === undefined ? 1 : n); }
+const c = (k) => { const s = S(); return (s.cnt[k] || 0) - ((s.base || {})[k] || 0); };
+const PL = {};   // Orte (nach Stadtaufbau)
+function plPrep() { if (PL.ok || !city) return; PL.ok = 1; try { PL.hafen = p221Near(...msnRoad(-150, -236), 8); } catch (e) { PL.hafen = [-150, -230]; } PL.kap = PL.hafen; }
+const tStr = (k) => { const T = S().turf[k]; return Math.round(T.me) + ' %'; };
+const CH = [
+  { n: 'Ein Zelt voller Nebel', intro: 'Mo Brenner überlässt dir seinen alten Wohnwagen – und seine Growboxen.',
+    start: () => { const s = S(); s.stash.samen += 2; s.stash.duenger += 2; s.dirty += 300;
+      say([['mo', 'Hey. Hier ist Mo. Mo Brenner. Wir kennen uns von früher, erinnerst du dich?'], ['mo', 'Ich bin raus aus dem Geschäft. Mein Rücken, meine Nerven, die Bullen … such dir was aus.'], ['mo', 'Hinter dem APEX PARK steht mein alter Wohnwagen. Zwei Growboxen, Samen, Dünger. Alles deins.'], ['du', 'Und was soll ich damit?'], ['mo', 'Nebelkraut. Die Leute in der Stadt zahlen gut dafür. Komm vorbei, ich zeig dir alles.']]); },
+    steps: [
+      { t: 'Fahr zu Mos Wohnwagen hinter dem APEX PARK', at: () => SPOT.door, done: () => dist(SPOT.door) < 9,
+        end: () => say([['mo', 'Da bist du ja. Willkommen in deinem neuen Büro.'], ['mo', 'Unterm Carport stehen die Growboxen. Samen rein, Dünger drauf – das ist der leichte Teil.'], ['mo', 'Der schwere Teil: Die Pflanzen wollen Wasser, wenn sie Durst haben. Vergiss das, und die Ernte wird mies.'], ['mo', 'Und denk dran: Hier draußen sieht dich keiner. In der Stadt schon.']]) },
+      { t: 'Pflanze Nebelsamen in zwei Growboxen ein', at: () => SPOT.boxes[0], prog: () => Math.min(2, c('plant')) + '/2', done: () => c('plant') >= 2 },
+      { t: 'Pflege die Pflanzen und ernte das Nebelkraut (gießen, wenn sie Durst haben)', at: () => SPOT.boxes[0], prog: () => { const s = S(); const L = s.boxes.filter(Boolean); return L.length ? L.map((b, i) => b.ready ? 'reif' : b.thirst ? 'Durst!' : Math.round(b.g / b.dur * 100) + ' %').join(' · ') : c('harvest') + ' geerntet'; }, done: () => c('harvest') >= 8 && !S().boxes.some(Boolean) || c('harvest') >= 16 },
+      { t: 'Pack Nebelkraut in deine Tasche (am Wohnwagen: VERSTECK)', at: () => SPOT.door, prog: () => S().bag.kraut + '/4', done: () => S().bag.kraut >= 4,
+        start: () => say([['mo', 'Schöne Ernte. Jetzt pack was ein. Sina wartet in der Altstadt, sie ist deine erste Kundin.'], ['mo', 'Und lass den Rest im Wohnwagen. Wer mit vollen Taschen rumfährt, fällt auf.']]) },
+      { t: 'Triff Sina in der Altstadt und übergib 4 Nebelkraut', keep: () => !!S().deal && S().deal.c === 'sina', at: () => { const d = S().deal; return d ? [d.x, d.z] : null; }, done: () => c('sina') >= 1,
+        start: () => { const s = S(); if (!s.deal || s.deal.c !== 'sina') { s.orders = s.orders.filter(o => o.c !== 'sina'); const o = newOrder('sina', 4, 'kraut'); if (o) accept(o.id); } } },
+    ],
+    end: () => say([['sina', 'Nicht schlecht für den Anfang. Ich hab Freunde, die das auch wollen.'], ['mo', 'Hab gehört, Sina war zufrieden. Gut gemacht.'], ['mo', 'Ab jetzt schreiben dir Leute. Pass auf, wem du was verkaufst – nicht jeder Kunde ist ein Kunde.']]) },
+  { n: 'Kundschaft', intro: 'Es spricht sich herum. Die ersten Anfragen kommen per Nachricht.',
+    steps: [
+      { t: 'Erledige 4 Übergaben (Anfragen: Taste U · Kunden)', prog: () => Math.min(4, c('deal')) + '/4', done: () => c('deal') >= 4 },
+      { t: 'Verdiene 2.500 € Schwarzgeld', prog: () => eur(Math.min(2500, c('earn'))) + ' / 2.500 €', done: () => c('earn') >= 2500 },
+      { t: 'Stell am Mischtisch Funkenpulver her (MISCHTISCH)', at: () => SPOT.bench, prog: () => c('made_funken') + '/4', done: () => c('made_funken') >= 4,
+        start: () => { const s = S(); if (s.upg.mix < 1) s.upg.mix = 1; s.stash.glimm += 2; refreshHideout(); say([['mo', 'Du verdienst Geld, also kriegst du was von mir: meinen alten Mischtisch. Steht jetzt vor dem Wohnwagen.'], ['mo', 'Nebelkraut plus Glimmsalz gibt Funkenpulver. Das zahlen die Leute in der Altstadt doppelt.'], ['mo', 'Beim Mischen kommt es aufs Gefühl an. Triff den Moment, dann stimmt die Qualität.']]); } },
+      { t: 'Verkauf Funkenpulver an einen Kunden', prog: () => c('deal_funken') + '/1', done: () => c('deal_funken') >= 1 },
+    ],
+    end: () => say([['mo', 'Läuft bei dir. Zu gut, wenn du mich fragst.'], ['mo', 'Die Kobras haben angefangen, Fragen zu stellen. Wer da in ihrem Revier verkauft.']]) },
+  { n: 'Wem gehört die Straße?', intro: 'Die Kobras beherrschen die Stadt. Noch.',
+    start: () => say([['kobra', 'Du bist also der Neue mit dem Nebelkraut.'], ['viktor', 'Viktor Kral. Mir gehören die Kobras, und den Kobras gehört die Stadt.'], ['viktor', 'Du verkaufst in meinen Straßen. Das ist … mutig.'], ['viktor', 'Bleib klein, dann bleibst du gesund.'], ['mo', 'Hast du das gehört? Viktor meint das ernst. Du brauchst Leute auf der Straße. Eigene Leute.']]),
+    steps: [
+      { t: 'Stell einen Dealer ein (Taste U · Dealer)', prog: () => c('dealer') + '/1', done: () => c('dealer') >= 1, start: () => { const s = S(); s.poolT = 0; } },
+      { t: 'Gib deinem Dealer im Versteck mindestens 6 Einheiten Ware mit', at: () => SPOT.door, prog: () => Math.min(6, c('give')) + '/6', done: () => c('give') >= 6 },
+      { t: 'Bring deinen Einfluss in der Altstadt auf 40 %', prog: () => tStr('alt') + ' / 40 %', done: () => S().turf.alt.me >= 40 },
+      { t: 'Hol die Dealer-Kasse im Versteck ab', at: () => SPOT.door, prog: () => eur(S().dealers.reduce((a, d) => a + d.cash, 0)) + ' in der Kasse', done: () => c('collect') >= 1 },
+    ],
+    end: () => say([['viktor', 'Du hast nicht zugehört.'], ['viktor', 'Die Altstadt war einmal meine. Ich hol sie mir zurück. Und dann hol ich dich.'], ['mo', 'Lass dich nicht verrückt machen. Ich kenne jemanden, der dir helfen kann, besser zu werden als die Kobras.']]) },
+  { n: 'Das Labor', intro: 'Ida Wren, Tüftlerin ohne Fragen, baut dir ein Labor.',
+    start: () => say([['ida', 'Ida Wren. Mo sagt, du brauchst etwas, das die Kobras nicht haben.'], ['ida', 'Sternenstaub. Mondsalz, Kupferlack, dein bestes Nebelkraut – und Geduld.'], ['ida', 'Dafür brauche ich einen Container hinter deinem Wohnwagen. 15.000 €. Sauber oder schmutzig, ist mir egal.']]),
+    steps: [
+      { t: 'Bau den Labor-Container (Taste U · Herstellung)', at: () => SPOT.lab, prog: () => eur(S().dirty + funds()) + ' / 15.000 €', done: () => S().upg.labor >= 1 },
+      { t: 'Kauf Mondsalz und Kupferlack', prog: () => S().stash.mond + ' Mondsalz · ' + S().stash.kupfer + ' Kupferlack', done: () => (S().stash.mond >= 1 && S().stash.kupfer >= 1) || c('made_stern') > 0 },
+      { t: 'Stell im Labor Sternenstaub her (LABOR)', at: () => SPOT.labDoor, prog: () => c('made_stern') + '/3', done: () => c('made_stern') >= 3,
+        start: () => say([['ida', 'Container steht. Labor-Tür ist an der Seite zur Einfahrt.'], ['ida', 'Gleicher Trick wie am Mischtisch: Timing. Nur dass hier mehr kaputtgehen kann.']]) },
+      { t: 'Bring Schwarzgeld unter: 5.000 € (Taste U · Geld)', prog: () => eur(Math.min(5000, c('wash'))) + ' / 5.000 €', done: () => c('wash') >= 5000,
+        start: () => say([['mo', 'Noch was. Zu viel Bargeld im Wohnwagen ist ein Problem.'], ['mo', 'Wenn dir Firmen im APEX PARK gehören, laufen deine Einnahmen über deren Bücher. Ohne Firmen wird’s teuer.']]) },
+      { t: 'Liefere 3 Sternenstaub an Herrn Vossberg in der Oststadt', keep: () => (!!S().deal && S().deal.c === 'mister') || S().orders.some(o => o.c === 'mister'), at: () => { const d = S().deal; return d ? [d.x, d.z] : null; }, prog: () => S().bag.stern + '/3 dabei', done: () => c('deal_stern') >= 1,
+        start: () => { const s = S(); if (!(s.deal && s.deal.c === 'mister')) { s.orders = s.orders.filter(o => o.c !== 'mister'); const o = newOrder('mister', 3, 'stern'); if (o && !s.deal) accept(o.id); } } },
+    ],
+    end: () => say([['ida', 'Vossberg hat angerufen. Er will mehr. Viel mehr.'], ['ida', 'Glückwunsch. Ab jetzt bist du ein Problem für die Kobras.']]) },
+  { n: 'Heißes Pflaster', intro: 'Die Polizei hat deinen Namen. Und der Kapitän hat einen großen Auftrag.',
+    start: () => { say([['funk', '… Zentrale an alle: Objekt hinter dem APEX PARK, Wohnwagen. Durchsuchungsbeschluss liegt vor …'], ['mo', 'Das ist dein Wohnwagen! Jemand hat dich verpfiffen. Du hast anderthalb Minuten!']]); if (!S().raid) startRaid(true); },
+    steps: [
+      { t: 'RAZZIA! Fahr ins Versteck und schaff die Ware weg (VERSTECK RÄUMEN)', at: () => SPOT.door, prog: () => S().raid ? 'noch ' + fmtT(S().raid.t) : '', done: () => !S().raid && c('raid') >= 1 },
+      { t: 'Pack 12 Einheiten Ware für den Kapitän ein', at: () => SPOT.door, prog: () => bagUsed() + '/12', done: () => bagUsed() >= 12,
+        start: () => say([['mo', (c('raidok') ? 'Puh. Die haben nichts gefunden. ' : 'Die haben einiges mitgenommen. Egal, weiter. ') + 'Und jetzt was Gutes: Der Kapitän will kaufen.'], ['kap', 'Zwölf Einheiten, egal welche. Hafen, Kaimauer. Ich zahle mehr als jeder in der Stadt.'], ['kap', 'Aber komm sauber an. Die Wasserschutzpolizei ist nervös.']]) },
+      { t: 'Bring die Ware zum Kapitän am Hafen (Achtung: Kontrollen)', keep: () => !!S().deal && S().deal.c === 'kap', at: () => { const d = S().deal; return d ? [d.x, d.z] : PL.kap; }, prog: () => S().deal && S().deal.ctl && S().deal.ctl.ph === 1 ? 'KONTROLLE: anhalten! noch ' + fmtT(S().deal.ctl.t) : '', done: () => c('kap') >= 1,
+        start: () => { plPrep(); const s = S(); if (!(s.deal && s.deal.c === 'kap')) { if (s.deal) dropDeal(); s.deal = { id: 'kap', c: 'kap', name: 'Der Kapitän', dk: 'hafen', any: true, k: 'kraut', qty: 12, pay: 0, x: PL.kap[0], z: PL.kap[1], street: 'Hafenkai', t0: now(), lim: 600, ctl: { ph: 0, at: rnd(0.3, 0.55) } }; setWaypoint(PL.kap[0], PL.kap[1]); save(); } } },
+    ],
+    end: () => say([['kap', 'Pünktlich und ohne Schatten hinter dir. Dich merk ich mir.'], ['viktor', 'Der Kapitän kauft bei dir? Bei DIR?'], ['viktor', 'Gut. Dann klären wir das wie Erwachsene. Hafen. Nur du und ich. Wenn du dich traust.']]) },
+  { n: 'König der Nacht', intro: 'Drei Viertel, ein Hafen, ein Viktor zu viel.',
+    steps: [
+      { t: 'Beherrsche 3 von 4 Vierteln (Einfluss ab 60 % und mehr als die Kobras)', prog: () => ruled().length + '/3 · ' + Object.keys(DIST).map(k => DIST[k].n + ' ' + tStr(k)).join(' · '), done: () => ruled().length >= 3 },
+      { t: 'Steig zum Rang „Boss“ auf', prog: () => rankName() + ' · ' + S().rep + ' / ' + RANKS[4][0], done: () => rankIdx() >= 4 },
+      { t: 'Triff Viktor Kral am Hafen', at: () => { plPrep(); return PL.hafen; }, done: () => { plPrep(); return dist(PL.hafen) < 8 && !wantedStars(); },
+        start: () => say([['viktor', 'Hafen. Jetzt. Komm allein.']]),
+        end: () => say([['viktor', 'Da ist er ja. Der König vom Wohnwagen.'], ['du', 'Die Stadt hat sich entschieden, Viktor. Nicht ich.'], ['viktor', 'Die Stadt …'], ['viktor', 'Weißt du, warum ich allein gekommen bin? Weil ich jemanden angerufen habe.'], ['funk', 'Alle Einheiten: Zugriff am Hafenkai! Zielperson flüchtet!'], ['viktor', 'Viel Glück, König.']]) },
+      { t: 'Hänge die Polizei ab!', prog: () => wantedStars() ? 'Fahndung ' + '★'.repeat(wantedStars()) : '', done: () => S().finale && S().finale.go && !wantedStars() && !S().finale.bust,
+        start: () => { const s = S(); s.finale = { go: true, bust: false }; WANTED.heat = Math.max(WANTED.heat, 3.4); WANTED.lostT = 0; save(); } },
+    ],
+    end: () => { const s = S(); s.crown = true; s.finale = null; for (const k in s.turf) s.turf[k].kob = Math.min(s.turf[k].kob, 15); addRep(5000);
+      say([['mo', 'Du hast sie abgehängt! Und Viktor? Der hat sich ins Ausland abgesetzt, heißt es.'], ['mo', 'Die Kobras sind ohne ihn nichts. Die Stadt gehört dir.'], ['funk', '… Fahndung eingestellt. Kommissarin Castell an Zentrale: Ich krieg den noch. Irgendwann.'], ['mo', 'Ruh dich aus, König. Morgen geht’s weiter.']]); } },
+];
+U.CH = CH;
+function chStart(i) { const s = S(); s.ch = i; s.step = 0; s.base = Object.assign({}, s.cnt); const C = CH[i]; card('Schattenhandel · Kapitel ' + (i + 1), C.n, C.intro); try { if (C.start) C.start(); } catch (e) { LOG(e); } stepEnter(); logEv('Kapitel ' + (i + 1) + ': ' + C.n, null); save(); }
+function stepEnter() { const s = S(), st = CH[s.ch] && CH[s.ch].steps[s.step]; if (st && st.start) try { st.start(); } catch (e) { LOG(e); } }
+function storyTick() {
+  const s = S(); if (s.ch < 0) { if (mapId === 'city' && isRunning() && !msnBusy()) { s.intro += 1; const [x, z] = pos(); if (s.intro > 150 || Math.hypot(x - 456, z - 360) < 320) chStart(0); } return; }
+  if (s.ch >= CH.length) return;
+  const C = CH[s.ch], st = C.steps[s.step]; if (!st) return;
+  if (st.keep && !st.keep()) { st.kt = (st.kt || 0) + 1; if (st.kt > 8) { st.kt = 0; try { st.start(); } catch (e) { LOG(e); } } }
+  let ok = false; try { ok = st.done(); } catch (e) { LOG(e); }
+  if (!ok) return;
+  try { if (st.end) st.end(); } catch (e) { LOG(e); }
+  try { playClick(); } catch (e) {}
+  s.step++; addRep(60);
+  if (s.step >= C.steps.length) { try { if (C.end) C.end(); } catch (e) { LOG(e); } const rw = [150, 400, 800, 1500, 2500, 0][s.ch]; if (rw) addRep(rw); logEv('Kapitel ' + (s.ch + 1) + ' geschafft', true); banner('KAPITEL ' + (s.ch + 1) + ' GESCHAFFT', C.n, 5, 'ok'); stat('chapters');
+    s.ch++; s.step = 0; s.base = Object.assign({}, s.cnt); if (s.ch < CH.length) { const n = s.ch; setTimeout(() => { try { if (S().ch === n && S().step === 0) { card('Schattenhandel · Kapitel ' + (n + 1), CH[n].n, CH[n].intro); if (CH[n].start) CH[n].start(); stepEnter(); save(); } } catch (e) { LOG(e); } }, 14000); }
+    else { card('SCHATTENHANDEL', 'König der Nacht', 'Geschichte abgeschlossen – dein Imperium läuft weiter.'); }
+  } else stepEnter();
+  save();
+}
+const curStep = () => { const s = S(); return s.ch >= 0 && CH[s.ch] ? CH[s.ch].steps[s.step] : null; };
+// Kapitaen: beliebige Ware, Kontrolle unterwegs
+function handoverAny(o) {
+  const s = S(); if (bagUsed() < o.qty) { toast('Der Kapitän will ' + o.qty + ' Einheiten – du hast ' + bagUsed() + ' dabei'); return true; }
+  let need = o.qty, pay = 0; for (const k of ['stern', 'funken', 'kraut']) { const n = Math.min(need, s.bag[k]); if (!n) continue; pay += priceOf(k, 'hafen', s.bq[k]) * n * 1.4; s.bag[k] -= n; need -= n; }
+  s.deal = null; setWaypoint(null); earnDirty(pay, 'Großlieferung an den Kapitän'); addRep(pay / 5); stat('deals'); cnt('kap'); cnt('deal'); turfAdd('hafen', 15); logEv('Großlieferung an den Kapitän: +' + eur(pay), true); save(); return true;
+}
+function stepKapCtl(dt) {
+  const s = S(), o = s.deal; if (!o || !o.ctl) return; const C = o.ctl;
+  if (C.ph === 0) { const tot = Math.hypot(SPOT.door[0] - o.x, SPOT.door[1] - o.z), left = dist([o.x, o.z]); if (bagUsed() >= 1 && left < tot * (1 - C.at) && left > 120) { C.ph = 1; C.t = 14; C.hold = 0; banner('POLIZEIKONTROLLE VORAUS', 'Anhalten (unter 5 km/h, 3 s) – oder Gas geben und fliehen', 14, 'cop'); } return; }
+  if (C.ph !== 1) return;
+  C.t -= dt; const slow = !onFoot && Math.abs(st.vLong) < 1.4; C.hold = slow ? C.hold + dt : 0;
+  if (C.hold >= 3) { C.ph = 2; if (s.susp < 45 || Math.random() < 0.5) { banner('GLÜCK GEHABT', 'Papiere ok, Kofferraum nicht geöffnet. Weiterfahren.', 4, 'ok'); addSusp(-5); cnt('ctlok'); }
+    else { const n = Math.round(bagUsed() / 2); for (const k of ['kraut', 'funken', 'stern']) s.bag[k] = Math.floor(s.bag[k] / 2); WANTED.heat = Math.max(WANTED.heat, 0) + 1.2; WANTED.lostT = 0; banner('DURCHSUCHT', 'Sie finden ' + n + ' Einheiten. Hau ab!', 5, 'bad'); addSusp(10); } save(); }
+  else if (C.t <= 0) { C.ph = 3; WANTED.heat = Math.max(WANTED.heat, 0) + 2.2; WANTED.lostT = 0; addSusp(6); banner('FLUCHT', 'Die Polizei verfolgt dich – erst abhängen, dann zum Kapitän', 5, 'bad'); save(); }
+}
+// Festnahme: Tasche weg
+{ const _b = busted; busted = function () { try { const s = S(); if (s && mapId === 'city') { const n = bagUsed(); if (n) { s.bag = { kraut: 0, funken: 0, stern: 0 }; logEv('Festnahme: ' + n + ' Einheiten aus der Tasche beschlagnahmt', false); } addSusp(8); if (s.finale && s.finale.go) { s.finale = null; if (s.step > 0 && s.ch === 5) s.step = 2; toast('Viktor hat gewonnen – diesmal. Triff ihn erneut am Hafen.'); } if (s.deal && s.deal.any) dropDeal(); save(); } } catch (e) { LOG(e); } return _b.apply(this, arguments); }; }
+// Kobra-Ereignisse (Schutzgeld) ab Kapitel 3
+function stepKobra(dt) { const s = S(); if (s.ch < 2 || s.finale || (s.ch >= CH.length && s.crown)) return;
+  if (s.kob) { s.kob.t -= dt; if (s.kob.t <= 0) { const T = s.turf[s.kob.dk]; T.me = Math.max(0, T.me - 15); T.kob = clamp(T.kob + 15, 0, 100); banner('KOBRAS NEHMEN SICH WAS', 'Kein Schutzgeld bezahlt – Einfluss im ' + DIST[s.kob.dk].n + ' −15 %', 5, 'bad'); logEv('Schutzgeld verweigert: ' + DIST[s.kob.dk].n, false); s.kob = null; save(); } return; }
+  s.kobT = (s.kobT === undefined ? 420 : s.kobT) - dt; if (s.kobT > 0) return; s.kobT = rnd(420, 720);
+  const L = Object.keys(s.turf).filter(k => s.turf[k].me >= 15); if (!L.length) return; const dk = pick(L);
+  s.kob = { dk, t: 120, fee: Math.round(1500 + s.turf[dk].me * 40) }; banner('SCHUTZGELD', 'Die Kobras wollen ' + eur(s.kob.fee) + ' fürs ' + DIST[dk].n + '. Taste U · Lage', 7, 'cop'); save(); }
+function kobPay() { const s = S(); if (!s.kob) return; if (!payAny(s.kob.fee, 'Schutzgeld an die Kobras')) return; toast('Bezahlt. Ruhe im ' + DIST[s.kob.dk].n + ' – vorerst.'); s.kob = null; save(); }
+function kobFight() { const s = S(); if (!s.kob) return; const T = s.turf[s.kob.dk], win = Math.random() < 0.35 + T.me / 200 + s.dealers.filter(d => d.dk === s.kob.dk && !d.jail).length * 0.08;
+  if (win) { turfAdd(s.kob.dk, 12); T.kob = Math.max(0, T.kob - 12); banner('KOBRAS ABGEWIESEN', 'Deine Leute stehen zusammen. Einfluss +12 %', 5, 'ok'); addSusp(5); }
+  else { T.me = Math.max(0, T.me - 20); banner('SCHLECHT GELAUFEN', 'Die Kobras sind stärker. Einfluss −20 %', 5, 'bad'); addSusp(8); }
+  logEv('Kobras im ' + DIST[s.kob.dk].n + (win ? ' abgewiesen' : ': verloren'), win); s.kob = null; save(); }
+// ---- Oberflaeche: Ziel-Anzeige, Menue (Taste U), Misch-Minispiel ----
+{ const st = document.createElement('style'); st.textContent = `
+#p237obj{position:fixed;left:calc(16px + env(safe-area-inset-left));top:calc(236px + env(safe-area-inset-top));z-index:39;display:none;max-width:min(340px,46vw);padding:10px 12px 10px 14px;border-left:3px solid #a98bff;border-radius:4px 12px 12px 4px;background:linear-gradient(90deg,rgba(12,9,18,.92),rgba(12,9,18,.55));color:#eee;font-family:var(--font-display,Bahnschrift,'Segoe UI',Arial);pointer-events:none}
+#p237obj .k{font-size:11px;font-weight:700;letter-spacing:.14em;color:#a98bff;text-transform:uppercase}#p237obj .z{font-size:14.5px;font-weight:600;margin-top:3px;line-height:1.3}#p237obj .d{font-size:12.5px;color:#b8b0c8;margin-top:3px}
+#p237btn{top:calc(env(safe-area-inset-top,0px) + 264px);right:calc(env(safe-area-inset-right,0px) + 16px);width:76px;height:40px;font-size:10.5px;letter-spacing:.3px;display:none;color:#cbb8ff}
+body.incity #p237btn{display:grid}
+#p237ui{position:fixed;inset:0;z-index:60;display:none;background:rgba(5,3,9,.66);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-family:var(--font-display,Bahnschrift,'Segoe UI',Arial,sans-serif);color:#ebe6f2}
+#p237ui.on{display:flex;animation:p237f .22s ease-out}@keyframes p237f{from{opacity:0}to{opacity:1}}@keyframes p237u{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#p237ui .pn{margin:auto;width:min(1180px,96vw);height:min(760px,92vh);display:flex;background:linear-gradient(180deg,#120f17,#0a090c);border:1px solid #2b2436;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden;animation:p237u .28s ease-out}
+#p237ui nav{width:228px;flex:none;background:#0c0a0f;border-right:1px solid #231d2c;display:flex;flex-direction:column;padding:16px 10px;gap:4px;overflow-y:auto}
+#p237ui .brand{padding:4px 10px 16px;border-bottom:1px solid #231d2c;margin-bottom:8px}#p237ui .brand b{display:block;font-size:20px;letter-spacing:3px;color:#cbb8ff}#p237ui .brand small{font-size:11px;letter-spacing:2px;color:#8a7f9c}
+#p237ui nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:10px;color:#b7aec6;font-size:15px}
+#p237ui nav button:hover{background:#18141e;color:#fff}#p237ui nav button.sel{background:linear-gradient(90deg,rgba(169,139,255,.2),rgba(169,139,255,.02));color:#ece4ff;box-shadow:inset 3px 0 0 #a98bff}
+#p237ui main{flex:1;display:flex;flex-direction:column;min-width:0}#p237ui header{display:flex;align-items:center;gap:12px;padding:16px 22px;border-bottom:1px solid #231d2c;flex-wrap:wrap}
+#p237ui header h2{margin:0;font-size:22px;flex:1}#p237ui .chip{padding:6px 12px;border-radius:999px;background:#18141e;border:1px solid #2b2436;font-size:13px;color:#d8cfe8;white-space:nowrap}
+#p237ui .x{all:unset;cursor:pointer;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;background:#18141e;font-size:22px}
+#p237ui .bd{flex:1;overflow-y:auto;padding:20px 22px 28px}
+#p237ui .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+#p237ui .card{background:linear-gradient(180deg,#17131d,#110e15);border:1px solid #272031;border-radius:14px;padding:16px;animation:p237u .25s ease-out both}
+#p237ui .card.hi{border-color:rgba(169,139,255,.5)}#p237ui .card.bad{border-color:#7a2a22;background:linear-gradient(180deg,#22100e,#140b0a)}
+#p237ui .card h3{margin:0 0 6px;font-size:17px}#p237ui .card p{margin:6px 0;color:#a69cb6;font-size:13.5px;line-height:1.45}
+:is(#p237ui,#p237mg) .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}:is(#p237ui,#p237mg) .sp{flex:1}
+#p237ui .k{font-size:12px;color:#8a7f9c;letter-spacing:1px;text-transform:uppercase}#p237ui .v{font-size:24px;font-weight:700;color:#f3ecff}
+:is(#p237ui,#p237mg) .bt{all:unset;cursor:pointer;min-height:44px;padding:0 15px;border-radius:11px;background:#a98bff;color:#120c1c;font-weight:700;font-size:14px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;transition:filter .15s,transform .1s}
+:is(#p237ui,#p237mg) .bt:hover{filter:brightness(1.1)}:is(#p237ui,#p237mg) .bt:active{transform:scale(.97)}:is(#p237ui,#p237mg) .bt.g{background:#211b29;color:#e6def3;border:1px solid #372f44}:is(#p237ui,#p237mg) .bt.r{background:#3a1715;color:#ffb4a8;border:1px solid #5b2520}:is(#p237ui,#p237mg) .bt[disabled]{opacity:.35;pointer-events:none}
+#p237ui .bar{height:8px;border-radius:99px;background:#25202c;overflow:hidden;margin:8px 0;display:flex}#p237ui .bar i{display:block;height:100%;background:linear-gradient(90deg,#7a5cff,#cbb8ff)}#p237ui .bar i.k{background:#e0483a}
+#p237ui .lst{display:flex;flex-direction:column;gap:8px}#p237ui .li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;background:#141118;border:1px solid #241e2c;flex-wrap:wrap}
+#p237ui .mu{color:#8a7f9c;font-size:12.5px}#p237ui .pos{color:#8fe6ad}#p237ui .neg{color:#ff9d92}#p237ui h4{margin:22px 0 10px;font-size:13px;letter-spacing:2px;color:#8a7f9c;text-transform:uppercase}
+#p237ui .tag{font-size:11px;font-weight:700;letter-spacing:1px;padding:4px 8px;border-radius:6px;background:#2a2234;color:#d6c8f2}#p237ui .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+#p237ui .steps li{margin:6px 0;color:#a69cb6}#p237ui .steps li.done{color:#8fe6ad}#p237ui .steps li.cur{color:#fff;font-weight:600}
+#p237mg{position:fixed;inset:0;z-index:63;display:none;place-items:center;background:rgba(0,0,0,.5);font-family:var(--font-display,Bahnschrift,Arial);color:#eee}#p237mg.on{display:grid}
+#p237mg .bx{width:min(520px,94vw);background:#120f17;border:1px solid #5d4a8a;border-radius:16px;padding:22px}#p237mg h3{margin:0 0 4px}#p237mg p{color:#b5abc6;margin:0 0 14px;font-size:14px}
+#p237mg .tr{position:relative;height:34px;border-radius:10px;background:#221c2b;overflow:hidden;margin:10px 0 14px}#p237mg .zn{position:absolute;top:0;bottom:0;background:rgba(127,211,138,.35);border-left:2px solid #7fd38a;border-right:2px solid #7fd38a}
+#p237mg .nd{position:absolute;top:-2px;bottom:-2px;width:4px;background:#fff;box-shadow:0 0 10px #fff}#p237mg .rs{display:flex;gap:8px;margin-bottom:12px}#p237mg .rs span{flex:1;height:8px;border-radius:4px;background:#2a2433}#p237mg .rs span.h{background:#7fd38a}#p237mg .rs span.m{background:#e0483a}#p237mg .rs span.n{background:#e0b84a}
+@media (max-width:760px),(max-height:500px){#p237ui .pn{flex-direction:column;width:100vw;height:100%;border-radius:0}#p237ui nav{width:auto;flex-direction:row;padding:8px;border-right:0;border-bottom:1px solid #231d2c;overflow-x:auto}#p237ui .brand{display:none}#p237ui nav button{flex:none}#p237ui .grid{grid-template-columns:1fr}#p237ui .bd{padding:14px}}
+`; document.head.appendChild(st); }
+const OBJ = document.createElement('div'); OBJ.id = 'p237obj'; OBJ.innerHTML = '<div class="k"></div><div class="z"></div><div class="d"></div>'; document.body.appendChild(OBJ);
+const HB = document.createElement('button'); HB.className = 'btn'; HB.id = 'p237btn'; HB.type = 'button'; HB.textContent = 'UNTERWELT'; HB.setAttribute('aria-label', 'Schattenhandel (Taste U)'); document.body.appendChild(HB);
+HB.addEventListener('click', (e) => { e.preventDefault(); openUI(!U.ui.open); });
+const TABS = [['lage', 'Lage & Geschichte'], ['versteck', 'Versteck'], ['herstellung', 'Herstellung'], ['kunden', 'Kunden'], ['dealer', 'Dealer'], ['viertel', 'Viertel'], ['geld', 'Geld']];
+const UI = document.createElement('div'); UI.id = 'p237ui';
+UI.innerHTML = '<div class="pn"><nav><div class="brand"><b>SCHATTEN&shy;HANDEL</b><small>DEIN UNTERGRUND-IMPERIUM</small></div>' + TABS.map(([k, n]) => '<button data-tab="' + k + '">' + n + '</button>').join('') + '</nav><main><header><h2></h2><span class="chip" data-c="d"></span><span class="chip" data-c="r"></span><span class="chip" data-c="v"></span><button class="x" data-act="close" aria-label="Schließen">×</button></header><div class="bd"></div></main></div>';
+document.body.appendChild(UI);
+function openUI(on, tab) { if (on && !S()) return; if (tab) U.ui.tab = tab; U.ui.open = !!on; UI.classList.toggle('on', !!on); if (on) { try { for (const k in touch) if (typeof touch[k] === 'number') touch[k] = 0; } catch (e) {} render(true); } }
+UI.addEventListener('click', (e) => { const t = e.target.closest('[data-tab],[data-act]'); if (!t) { if (e.target === UI) openUI(false); return; } if (t.dataset.tab) { U.ui.tab = t.dataset.tab; render(true); return; } try { act(t.dataset.act, t.dataset.a, t.dataset.b); } catch (er) { LOG(er); } render(); });
+// Minispiel
+const MG = document.createElement('div'); MG.id = 'p237mg'; MG.innerHTML = '<div class="bx"><h3></h3><p></p><div class="rs"><span></span><span></span><span></span></div><div class="tr"><div class="zn"></div><div class="nd"></div></div><div class="row"><button class="bt g" data-mg="x">ABBRECHEN</button><span class="sp"></span><button class="bt" data-mg="go">JETZT! (Leertaste)</button></div></div>'; document.body.appendChild(MG);
+const mg = { on: false };
+function mgOpen(k) { const why = canCook(k); if (why) { toast(why); return; } const s = S(), lv = s.upg[RECIPE[k].need];
+  Object.assign(mg, { on: true, k, r: 0, hits: [], x: 0, v: 0.9 + (k === 'stern' ? 0.45 : 0), w: (k === 'stern' ? 0.13 : 0.18) + (lv - 1) * 0.05, z0: 0, wait: 0 }); mgZone();
+  MG.querySelector('h3').textContent = k === 'stern' ? 'Labor: Sternenstaub' : 'Mischtisch: Funkenpulver';
+  MG.querySelector('p').textContent = 'Drück im richtigen Moment, wenn die Nadel im grünen Feld ist. Drei Durchgänge – je genauer, desto besser die Qualität.';
+  MG.querySelectorAll('.rs span').forEach(e => e.className = ''); MG.classList.add('on'); mg.last = 0; requestAnimationFrame(mgLoop); }
+// eigene Schleife: das Spiel ist waehrend des Minispiels pausiert
+function mgLoop(t) { if (!mg.on) return; const dt = mg.last ? Math.min(0.05, (t - mg.last) / 1000) : 0; mg.last = t; try { mgTick(dt); } catch (e) { LOG(e); } requestAnimationFrame(mgLoop); }
+function mgZone() { mg.z0 = rnd(0.12, 0.88 - mg.w); const z = MG.querySelector('.zn'); z.style.left = (mg.z0 * 100) + '%'; z.style.width = (mg.w * 100) + '%'; }
+function mgHit() { if (!mg.on || performance.now() < (mg.wu || 0)) return; const c = mg.z0 + mg.w / 2, d = Math.abs(mg.x - c) / (mg.w / 2), r = d <= 1 ? (d < 0.45 ? 1.2 : 1) : d < 1.8 ? 0.4 : 0;
+  mg.hits.push(r); MG.querySelectorAll('.rs span')[mg.r].className = r >= 1 ? 'h' : r > 0 ? 'n' : 'm'; mg.r++; try { playClick(); } catch (e) {}
+  if (mg.r >= 3) { const sum = mg.hits.reduce((a, b) => a + b, 0), bonus = clamp((sum - 1.8) / 1.6, -1, 1); mg.on = false; setTimeout(() => { MG.classList.remove('on'); cookStart(mg.k, bonus); if (bonus > 0.5) toast('Perfekt gemischt! Qualität +'); else if (bonus < 0) toast('Danebengegangen – die Qualität leidet'); }, 450); }
+  else { mg.wu = performance.now() + 350; mg.v *= 1.18; mgZone(); } }
+function mgTick(dt) { if (!mg.on) return; if (performance.now() < (mg.wu || 0)) return; mg.x += mg.v * dt * (mg.dir || 1); if (mg.x > 1) { mg.x = 1; mg.dir = -1; } if (mg.x < 0) { mg.x = 0; mg.dir = 1; } MG.querySelector('.nd').style.left = 'calc(' + (mg.x * 100) + '% - 2px)'; }
+MG.addEventListener('click', (e) => { const b = e.target.closest('[data-mg]'); if (!b) return; if (b.dataset.mg === 'go') mgHit(); else { mg.on = false; MG.classList.remove('on'); } });
+addEventListener('keydown', (e) => {
+  const k = (e.key || '').toLowerCase(), tg = e.target; if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA')) return;
+  if (MG.classList.contains('on')) { if (k === ' ' || k === 'enter' || k === 'e') { if (!e.repeat) mgHit(); } else if (k === 'escape') { mg.on = false; MG.classList.remove('on'); } e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (U.ui.open) { if (k === 'escape' || k === 'u') openUI(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (k === 'u' && !e.repeat && mapId === 'city' && isRunning()) { openUI(true); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+{ const _r = isRunning; isRunning = function () { return _r() && !U.ui.open && !MG.classList.contains('on'); }; }
+// ---- Aktionen ----
+function act(a, x, y) { const s = S();
+  switch (a) {
+    case 'close': openUI(false); break;
+    case 'navhome': setWaypoint(SPOT.park[0], SPOT.park[1]); toast('Navi: Versteck'); openUI(false); break;
+    case 'sup': buySup(x, +y); break;
+    case 'upg': buyUpg(x); break;
+    case 'pack': pack(x, +y); break;
+    case 'unpack': unpack(x); break;
+    case 'acc': if (accept(x, y === 'h')) openUI(false); break;
+    case 'nav': { const d = s.deal; if (d) { setWaypoint(d.x, d.z); openUI(false); } break; }
+    case 'drop': dropDeal('Übergabe abgesagt.'); break;
+    case 'hire': hireD(x, y); break;
+    case 'move': { const d = s.dealers.find(q => q.id === x); if (d) { const ks = Object.keys(DIST); d.dk = ks[(ks.indexOf(d.dk) + 1) % ks.length]; toast(d.name + ' geht ins ' + DIST[d.dk].n); save(); } break; }
+    case 'give': giveD(x, y, 5); break;
+    case 'fire': { const d = s.dealers.find(q => q.id === x); if (d) { s.dealers.splice(s.dealers.indexOf(d), 1); for (const k in d.stock) s.stash[k] += atHome() ? d.stock[k] : 0; toast(d.name + ' ist raus' + (atHome() ? ' – Ware zurück im Versteck' : ' (Ware ist weg)')); save(); } break; }
+    case 'collect': if (!atHome()) toast('Die Kasse holst du im Versteck ab'); else if (!collectD()) toast('Kasse ist leer'); break;
+    case 'pres': presence(x); break;
+    case 'wash': wash(+x); break;
+    case 'kobpay': kobPay(); break;
+    case 'kobfight': kobFight(); break;
+    case 'start': if (s.ch < 0) chStart(0); break;
+  } }
+// ---- Inhalte ----
+const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const btn = (t, a, x, y, cls, dis) => '<button class="bt ' + (cls || '') + '" data-act="' + a + '"' + (x !== undefined ? ' data-a="' + esc(x) + '"' : '') + (y !== undefined ? ' data-b="' + esc(y) + '"' : '') + (dis ? ' disabled' : '') + '>' + t + '</button>';
+const ago = (t) => { const m = Math.round((now() - t) / 60000); return m < 1 ? 'gerade' : m < 60 ? 'vor ' + m + ' min' : 'vor ' + Math.round(m / 60) + ' h'; };
+const pct = (a, b) => clamp(b ? a / b * 100 : 0, 0, 100).toFixed(1);
+const T = {
+  lage() { const s = S(); let h = '';
+    if (s.raid) h += '<div class="card bad"><h3>Razzia in ' + fmtT(s.raid.t) + '</h3><p>Fahr ins Versteck und drück am Wohnwagen VERSTECK RÄUMEN.' + (s.raid.hidden ? ' <b class="pos">Erledigt – jetzt weg da!</b>' : '') + '</p>' + btn('NAVI ZUM VERSTECK', 'navhome') + '</div>';
+    if (s.kob) h += '<div class="card bad"><h3>Die Kobras wollen Schutzgeld</h3><p>' + eur(s.kob.fee) + ' für Ruhe im ' + DIST[s.kob.dk].n + '. Noch ' + fmtT(s.kob.t) + '. Ohne Antwort verlierst du dort 15 % Einfluss.</p><div class="row">' + btn('ZAHLEN · ' + eur(s.kob.fee), 'kobpay') + btn('NICHT ZAHLEN, WEHREN', 'kobfight', undefined, undefined, 'r') + '</div></div>';
+    if (s.ch < 0) h += '<div class="card hi"><h3>Schattenhandel</h3><p>Mo Brenner meldet sich bald bei dir. Oder fang gleich an.</p>' + btn('GESCHICHTE STARTEN', 'start') + '</div>';
+    else if (s.ch < CH.length) { const C = CH[s.ch];
+      h += '<div class="card hi"><div class="k">Kapitel ' + (s.ch + 1) + ' von ' + CH.length + '</div><h3 style="font-size:22px;margin:4px 0">' + esc(C.n) + '</h3><p>' + esc(C.intro) + '</p><ol class="steps">' + C.steps.map((t, i) => '<li class="' + (i < s.step ? 'done' : i === s.step ? 'cur' : '') + '">' + esc(t.t) + (i === s.step && t.prog ? ' <span class="mu">· ' + esc(t.prog()) + '</span>' : '') + '</li>').join('') + '</ol></div>'; }
+    else h += '<div class="card hi"><div class="k">Geschichte abgeschlossen</div><h3 style="font-size:22px">König der Nacht</h3><p>Viktor ist weg, die Kobras sind schwach. Dein Geschäft läuft weiter – und Kommissarin Castell wartet.</p></div>';
+    const r = rankIdx(), nx = RANKS[r + 1];
+    h += '<div class="grid" style="margin-top:14px"><div class="card"><div class="k">Rang</div><div class="v">' + rankName() + '</div><div class="bar"><i style="width:' + (nx ? pct(s.rep - RANKS[r][0], nx[0] - RANKS[r][0]) : 100) + '%"></i></div><div class="mu">' + s.rep + (nx ? ' / ' + nx[0] + ' Ruf bis ' + nx[1] : ' Ruf') + '</div></div>' +
+      '<div class="card' + (s.susp >= 55 ? ' bad' : '') + '"><div class="k">Verdacht der Polizei</div><div class="v">' + Math.round(s.susp) + ' %</div><div class="bar"><i class="k" style="width:' + s.susp.toFixed(1) + '%"></i></div><div class="mu">' + (s.susp >= 55 ? 'Hoch: Razzien und Zivilfahnder werden wahrscheinlich.' : s.susp >= 30 ? 'Mittel: Manche Kunden sind keine Kunden.' : 'Niedrig.') + ' Sinkt mit der Zeit.</div></div>' +
+      '<div class="card"><div class="k">Schwarzgeld</div><div class="v">' + eur(s.dirty) + '</div><div class="mu">Sauberes Geld: ' + eur(funds()) + '</div></div>' +
+      '<div class="card"><div class="k">Viertel</div><div class="mu" style="line-height:1.9">' + Object.keys(DIST).map(k => '<span class="dot" style="background:' + DIST[k].col + '"></span> ' + DIST[k].n + ': <b>' + Math.round(s.turf[k].me) + ' %</b> · Kobras ' + Math.round(s.turf[k].kob) + ' %').join('<br>') + '</div></div></div>';
+    h += '<h4>Was passiert ist</h4><div class="lst">' + (s.log.length ? s.log.slice(0, 10).map(l => '<div class="li"><span class="' + (l.ok ? 'pos' : l.ok === false ? 'neg' : 'mu') + '">●</span><span class="sp">' + esc(l.txt) + '</span><span class="mu">' + ago(l.t) + '</span></div>').join('') : '<div class="mu">Noch nichts.</div>') + '</div>';
+    return h; },
+  versteck() { const s = S(), home = atHome();
+    let h = '<div class="grid"><div class="card hi"><h3>Wohnwagen-Versteck</h3><p>Hinterhof südlich vom APEX PARK, Zufahrt über die Apex-Allee. ' + (home ? '<b class="pos">Du bist hier.</b>' : 'Einpacken und Ware für Dealer gehen nur hier.') + '</p>' + (home ? '' : btn('NAVI ZUM VERSTECK', 'navhome', undefined, undefined, 'g')) + '</div>' +
+      '<div class="card"><div class="k">Tasche</div><div class="v">' + bagUsed() + ' / ' + bagCap() + '</div><p>Was du dabei hast, verlierst du bei einer Festnahme.</p></div></div><h4>Growboxen</h4><div class="lst">';
+    for (let i = 0; i < boxCount(); i++) { const b = s.boxes[i], stt = boxState(i);
+      h += '<div class="li"><b>Box ' + (i + 1) + '</b><span class="sp mu">' + (stt === 'leer' ? 'leer – am Platz PFLANZEN (1 Samen + 1 Dünger)' : stt === 'reif' ? '<span class="pos">erntereif</span>' : stt === 'durst' ? '<span class="neg">hat Durst! Gießen</span>' : 'wächst ' + Math.round(boxProg(i) * 100) + ' % · noch ' + fmtT(b.dur - b.g)) + '</span></div>'; }
+    h += '</div><h4>Vorrat im Wohnwagen</h4><div class="lst">';
+    for (const k in PROD) h += '<div class="li"><span class="dot" style="background:' + PROD[k].col + '"></span><span class="sp"><b>' + PROD[k].n + '</b> ' + qStars(s.q[k]) + '<br><span class="mu">Vorrat ' + s.stash[k] + ' · Tasche ' + s.bag[k] + (s.hid[k] ? ' · versteckt ' + s.hid[k] : '') + '</span></span>' + btn('+5 EINPACKEN', 'pack', k, 5, '', !home || !s.stash[k]) + btn('ALLES', 'pack', k, 99, 'g', !home || !s.stash[k]) + btn('ZURÜCKLEGEN', 'unpack', k, undefined, 'g', !home || !s.bag[k]) + '</div>';
+    h += '<div class="li"><span class="sp mu">Zutaten: ' + Object.keys(SUP).map(k => SUP[k].n + ' ' + s.stash[k]).join(' · ') + '</span></div></div>';
+    if (s.jobs.length) h += '<h4>Laufende Chargen</h4><div class="lst">' + s.jobs.map(j => '<div class="li"><b>' + PROD[j.k].n + '</b><span class="sp"><span class="bar"><i style="width:' + pct(j.dur - j.t, j.dur) + '%"></i></span></span><span class="mu">noch ' + fmtT(j.t) + '</span></div>').join('') + '</div>';
+    return h; },
+  herstellung() { const s = S();
+    let h = '<div class="grid">' + Object.keys(PROD).map(k => { const P = PROD[k], R = RECIPE[k];
+      return '<div class="card"><h3><span class="dot" style="background:' + P.col + '"></span> ' + P.n + '</h3><p>' + P.desc + '</p><p class="mu">' + (R ? 'Rezept (Spiel): ' + Object.keys(R.inp).map(i => R.inp[i] + '× ' + (PROD[i] || SUP[i]).n).join(' + ') + ' → ' + R.out + ' Stück · ' + (k === 'stern' ? 'am LABOR' : 'am MISCHTISCH') + (canCook(k) ? ' · <span class="neg">' + canCook(k) + '</span>' : '') : 'Wächst in der Growbox: 1 Samen + 1 Dünger, gießen wenn nötig, ca. ' + fmtT(growSec())) + '</p><div class="mu">Straßenpreis ca. ' + eur(priceOf(k, 'alt', s.q[k])) + ' / Stück ' + qStars(s.q[k]) + '</div></div>'; }).join('') + '</div>';
+    h += '<h4>Einkauf (Kurier bringt es ins Versteck)</h4><div class="lst">' + Object.keys(SUP).map(k => { const lock = (k === 'mond' || k === 'kupfer') && s.upg.labor < 1 && s.ch < 3; return '<div class="li"><span class="sp"><b>' + SUP[k].n + '</b> <span class="mu">' + eur(SUP[k].price) + ' / ' + SUP[k].unit + ' · Vorrat ' + s.stash[k] + '</span></span>' + btn('+1', 'sup', k, 1, 'g', lock) + btn('+5 · ' + eur(SUP[k].price * 5), 'sup', k, 5, '', lock) + '</div>'; }).join('') + '</div>';
+    h += '<h4>Ausbau</h4><div class="grid">' + Object.keys(UPG).map(k => { const U2 = UPG[k], l = s.upg[k], mx = l >= U2.lv.length - 1, lock = (k === 'labor' && s.ch < 3) || (k === 'mix' && l < 1);
+      return '<div class="card"><h3>' + U2.n + '</h3><p>Jetzt: ' + U2.txt(U2.lv[l]) + (mx ? '' : '<br>Nächste Stufe: <b>' + U2.txt(U2.lv[l + 1]) + '</b>') + '</p>' + (mx ? '<span class="tag">MAXIMUM</span>' : '<div class="row"><b>' + eur(U2.cost[l + 1]) + '</b><span class="sp"></span>' + btn(lock ? 'SPÄTER' : 'AUSBAUEN', 'upg', k, undefined, '', lock || !canPay(U2.cost[l + 1])) + '</div>') + '</div>'; }).join('') + '</div><p class="mu">Bezahlt wird zuerst mit Schwarzgeld, der Rest mit deinem normalen Geld. Alle Stoffe und Zutaten sind erfunden.</p>';
+    return h; },
+  kunden() { const s = S(); let h = '';
+    if (s.deal) { const d = s.deal; h += '<div class="card hi"><h3>Übergabe: ' + esc(d.name) + '</h3><p>' + d.qty + '× ' + (d.any ? 'beliebige Ware' : PROD[d.k].n) + (d.street ? ' · ' + esc(d.street) : '') + ' · ' + DIST[d.dk].n + (d.pay ? ' · ' + eur(d.pay) : '') + '<br>Du hast ' + (d.any ? bagUsed() : s.bag[d.k]) + ' dabei · wartet noch ' + fmtT(d.lim - (now() - d.t0) / 1000) + '</p><div class="row">' + btn('NAVI', 'nav') + (d.c === 'sina' || d.any || d.c === 'mister' ? '' : btn('ABSAGEN', 'drop', undefined, undefined, 'r')) + '</div></div>'; }
+    h += '<h4>Anfragen</h4>' + (s.orders.length ? '<div class="grid">' + s.orders.map(o => { const cu = custOf(o.c); return '<div class="card"><h3>' + esc(o.name) + ' <span class="tag">' + DIST[o.dk].n + '</span></h3><p>„' + o.qty + '× ' + PROD[o.k].n + ', ' + (o.street ? esc(o.street) : 'Treffpunkt im Navi') + '.“<br><span class="mu">Vertrauen ' + Math.round(cu.trust) + ' % · will ' + qStars(cu.std) + ' · läuft ab in ' + fmtT((o.exp - now()) / 1000) + '</span></p><div class="row"><b>' + eur(o.pay) + '</b><span class="sp"></span>' + btn('+20 % VERLANGEN', 'acc', o.id, 'h', 'g', !!s.deal) + btn('ANNEHMEN', 'acc', o.id, undefined, '', !!s.deal) + '</div></div>'; }).join('') + '</div>' : '<p class="mu">' + (s.ch < 1 ? 'Erst nach dem ersten Kapitel schreiben dir Kunden.' : 'Gerade keine Anfrage. Sie kommen per Nachricht.') + '</p>');
+    const known = Object.keys(s.cust); if (known.length) h += '<h4>Stammkunden</h4><div class="lst">' + known.map(id => { const C = CUST.find(q => q[0] === id), cu = s.cust[id]; return C ? '<div class="li"><b>' + C[1] + '</b><span class="sp mu">' + DIST[C[2]].n + ' · mag ' + PROD[C[3]].n + ' · ' + cu.n + ' Käufe</span><span class="mu">Vertrauen ' + Math.round(cu.trust) + ' %</span></div>' : ''; }).join('') + '</div>';
+    return h; },
+  dealer() { const s = S(), home = atHome(); let h = '';
+    if (s.ch < 2) return '<div class="card"><p>Dealer gibt es ab Kapitel 3, wenn du in der Stadt bekannt bist.</p></div>';
+    const cash = s.dealers.reduce((a, d) => a + d.cash, 0);
+    h += '<div class="grid"><div class="card hi"><div class="k">Dealer</div><div class="v">' + s.dealers.length + ' / ' + dealerMax() + '</div><div class="mu">Mehr mit höherem Rang</div></div><div class="card"><div class="k">Kasse bei den Dealern</div><div class="v">' + eur(cash) + '</div>' + btn('KASSE ABHOLEN', 'collect', undefined, undefined, '', !home || !cash) + (home ? '' : '<div class="mu">nur im Versteck</div>') + '</div></div><h4>Deine Leute</h4><div class="lst">';
+    h += s.dealers.length ? s.dealers.map(d => '<div class="li"><span class="sp"><b>' + esc(d.name) + '</b> · ' + DIST[d.dk].n + ' · ' + '★'.repeat(d.sk) + ' · Anteil ' + Math.round(d.cut * 100) + ' %<br><span class="mu">' + (d.jail ? '<span class="neg">in Haft (' + Math.ceil(d.jail) + ' min)</span>' : 'Ware: ' + d.stock.kraut + ' Kraut · ' + d.stock.funken + ' Funken · ' + d.stock.stern + ' Stern · verkauft ' + d.sold) + '</span></span>' + btn('VIERTEL ▸', 'move', d.id, undefined, 'g') + btn('+5 KRAUT', 'give', d.id, 'kraut', 'g', !home || !s.stash.kraut || d.jail) + btn('+5 FUNKEN', 'give', d.id, 'funken', 'g', !home || !s.stash.funken || d.jail) + btn('+5 STERN', 'give', d.id, 'stern', 'g', !home || !s.stash.stern || d.jail) + btn('ENTLASSEN', 'fire', d.id, undefined, 'r') + '</div>').join('') : '<div class="mu">Noch niemand.</div>';
+    h += '</div><h4>Bewerber</h4><div class="lst">' + s.pool.map(p => '<div class="li"><span class="sp"><b>' + esc(p.name) + '</b> · ' + '★'.repeat(p.sk) + '<br><span class="mu">Handgeld ' + eur(p.fee) + ' · will ' + Math.round(p.cut * 100) + ' % vom Umsatz</span></span>' + Object.keys(DIST).map(k => btn(DIST[k].n.toUpperCase(), 'hire', p.id, k, 'g', s.dealers.length >= dealerMax() || !canPay(p.fee))).join('') + '</div>').join('') + '</div><p class="mu">Dealer verkaufen selbstständig, bauen Einfluss auf – und können festgenommen oder von den Kobras ausgeraubt werden.</p>';
+    return h; },
+  viertel() { const s = S();
+    return '<div class="grid">' + Object.keys(DIST).map(k => { const T = s.turf[k], D = DIST[k], rl = T.me >= 60 && T.me > T.kob, dl = s.dealers.filter(d => d.dk === k).length;
+      return '<div class="card' + (rl ? ' hi' : '') + '"><h3><span class="dot" style="background:' + D.col + '"></span> ' + D.n + (rl ? ' <span class="tag">DEIN VIERTEL</span>' : '') + '</h3><div class="bar"><i style="width:' + T.me + '%"></i><span style="flex:1"></span><i class="k" style="width:' + T.kob + '%"></i></div><div class="row mu"><span>Du ' + Math.round(T.me) + ' %</span><span class="sp"></span><span>Kobras ' + Math.round(T.kob) + ' %</span></div><p>Dealer hier: ' + dl + ' · Preise ' + (rl ? '<b class="pos">+15 %</b>' : T.kob > 60 ? '<b class="neg">−10 %</b>' : 'normal') + '</p>' + btn('PRÄSENZ ZEIGEN · 2.500 €', 'pres', k, undefined, 'g', s.ch < 2 || !canPay(2500)) + '</div>'; }).join('') + '</div><p class="mu">Einfluss bekommst du durch Übergaben und Dealer. Ohne eigene Leute verlierst du ihn langsam wieder. Ab 60 % und mehr als die Kobras gehört dir das Viertel.</p>'; },
+  geld() { const s = S(), I = washInfo();
+    return '<div class="grid"><div class="card hi"><div class="k">Schwarzgeld</div><div class="v">' + eur(s.dirty) + '</div><p>Bargeld aus dem Geschäft. Damit kaufst du Zutaten, Ausbau und Dealer. Für alles andere musst du es unterbringen.</p></div>' +
+      '<div class="card"><h3>Geld unterbringen</h3><p>' + (I.firms ? 'Über deine ' + I.firms + ' Firma/Firmen im APEX PARK: Gebühr ' + Math.round(I.fee * 100) + ' %, wenig Aufsehen.' : 'Ohne eigene Firmen über Bekannte: Gebühr 35 % und mehr Verdacht. Tipp: Kauf ein Gebäude im APEX PARK.') + '<br>Noch möglich in diesen 5 Minuten: <b>' + eur(I.left) + '</b></p><div class="row">' + btn('1.000 €', 'wash', 1000, undefined, 'g', !s.dirty || !I.left) + btn('5.000 €', 'wash', 5000, undefined, 'g', !s.dirty || !I.left) + btn('MAXIMUM', 'wash', 1e9, undefined, '', !s.dirty || !I.left) + '</div></div>' +
+      '<div class="card"><div class="k">Bisher verdient</div><div class="v pos">' + eur(s.st.earn || 0) + '</div><div class="mu">Untergebracht ' + eur(s.st.washed || 0) + ' · Übergaben ' + (s.st.deals || 0) + ' · Razzien ' + (s.st.raid || 0) + '</div></div></div>' +
+      '<h4>Buchungen</h4><div class="lst">' + (s.fin.length ? s.fin.slice(0, 20).map(f => '<div class="li"><span class="sp">' + esc(f.w) + '</span><span class="mu">' + ago(f.t) + '</span><b class="' + (f.a > 0 ? 'pos' : 'neg') + '">' + (f.a > 0 ? '+' : '') + eur(f.a) + '</b></div>').join('') : '<div class="mu">Noch nichts.</div>') + '</div>'; },
+};
+let lastTab = '';
+function render(full) { if (!U.ui.open) return; const s = S(); if (!s) return; const tab = U.ui.tab, bd = UI.querySelector('.bd');
+  UI.querySelectorAll('nav button').forEach(b => b.classList.toggle('sel', b.dataset.tab === tab)); UI.querySelector('header h2').textContent = (TABS.find(t => t[0] === tab) || [0, ''])[1];
+  UI.querySelector('[data-c="d"]').textContent = 'Schwarzgeld ' + eur(s.dirty); UI.querySelector('[data-c="r"]').textContent = rankName(); UI.querySelector('[data-c="v"]').textContent = 'Verdacht ' + Math.round(s.susp) + ' %';
+  const y = bd.scrollTop; let h = ''; try { h = T[tab](); } catch (e) { LOG(e); h = '<p>Fehler: ' + esc(e.message) + '</p>'; }
+  bd.innerHTML = h; if (!full && tab === lastTab) { bd.scrollTop = y; bd.querySelectorAll('.card').forEach(c => c.style.animation = 'none'); } else bd.scrollTop = 0; lastTab = tab; }
+U.openUI = openUI; U.render = render;
+// Ziel-Anzeige links
+let objTxt = '';
+function objTick() { const s = S(); let k = '', z = '', d = '';
+  if (s.raid) { k = 'Schattenhandel · RAZZIA'; z = s.raid.hidden ? 'Ware weg – verschwinde aus dem Versteck!' : 'Fahr ins Versteck und schaff die Ware weg'; d = 'noch ' + fmtT(s.raid.t) + (s.raid.hidden ? '' : ' · ' + Math.round(dist(SPOT.door)) + ' m'); }
+  else { const st = curStep(); if (st && s.ch >= 0) { k = 'Schattenhandel · Kapitel ' + (s.ch + 1); z = st.t; const at = st.at && st.at(); d = [st.prog ? st.prog() : '', at ? Math.round(dist(at)) + ' m' : ''].filter(Boolean).join(' · '); }
+    else if (s.deal) { k = 'Schattenhandel · Übergabe'; z = s.deal.name + ': ' + s.deal.qty + '× ' + (s.deal.any ? 'Ware' : PROD[s.deal.k].n); d = Math.round(dist([s.deal.x, s.deal.z])) + ' m · ' + fmtT(s.deal.lim - (now() - s.deal.t0) / 1000); } }
+  const show = !!z && isRunning() && mapId === 'city'; const t = k + '|' + z + '|' + d + show;
+  if (t !== objTxt) { objTxt = t; OBJ.style.display = show ? 'block' : 'none'; OBJ.querySelector('.k').textContent = k; OBJ.querySelector('.z').textContent = z; OBJ.querySelector('.d').textContent = d; }
+  if (show) { const h2 = document.getElementById('p221Hud'); const off = h2 && h2.style.display !== 'none' && h2.offsetHeight ? h2.offsetHeight + 8 : 0; OBJ.style.top = 'calc(' + (236 + off) + 'px + env(safe-area-inset-top))'; } }
+// ---- Knopf-Aktionen an Ort und Stelle ----
+function here() {
+  if (mapId !== 'city' || !S()) return null; const s = S(), [x, z] = pos(), d2 = (p) => Math.hypot(x - p[0], z - p[1]);
+  if (s.deal) { const o = s.deal, r = onFoot ? 3.2 : 7; if (d2([o.x, o.z]) < r && (onFoot || Math.abs(st.vLong) < 1.2)) return { t: 'ÜBERGEBEN · ' + o.qty + '× ' + (o.any ? 'WARE' : PROD[o.k].short.toUpperCase()), f: handover }; }
+  if (Math.abs(x - HQ.x) > 40 || Math.abs(z - HQ.z) > 25) return null;
+  if (s.raid && !s.raid.hidden && d2(SPOT.door) < 3.5) return { t: 'VERSTECK RÄUMEN', f: hideAll };
+  if (!onFoot) { if (d2(SPOT.park) < 9 && Math.abs(st.vLong) < 1 && s.ch >= 0) return { t: 'VERSTECK', f: () => openUI(true, 'versteck') }; return null; }
+  if (s.ch < 0) return null;
+  for (let i = 0; i < boxCount(); i++) { const p = SPOT.boxes[i]; if (d2([p[0], p[1] + (p[1] < 445.5 ? 1.1 : -1.1)]) > 1.25 && d2(p) > 1.0) continue;
+    const stt = boxState(i);
+    if (stt === 'leer') return { t: 'PFLANZEN', f: () => plant(i) };
+    if (stt === 'durst') return { t: 'GIESSEN', f: () => water(i) };
+    if (stt === 'reif') return { t: 'ERNTEN', f: () => harvest(i) };
+    return { t: 'WÄCHST · ' + Math.round(boxProg(i) * 100) + ' %', f: () => toast('Noch ' + fmtT(s.boxes[i].dur - s.boxes[i].g) + ' bis zur Ernte') }; }
+  if (s.upg.mix >= 1 && d2(SPOT.bench) < 2.4) { const j = s.jobs.find(q => q.k === 'funken'); return j ? { t: 'MISCHT … ' + fmtT(j.t), f: () => {} } : { t: 'MISCHTISCH', f: () => mgOpen('funken') }; }
+  if (s.upg.labor >= 1 && d2(SPOT.labDoor) < 2.2) { const j = s.jobs.find(q => q.k === 'stern'); return j ? { t: 'LABOR … ' + fmtT(j.t), f: () => {} } : { t: 'LABOR', f: () => mgOpen('stern') }; }
+  if (d2(SPOT.door) < 2.4) return { t: 'VERSTECK', f: () => { if (s.dealers.some(dd => dd.cash > 0)) collectD(); openUI(true, 'versteck'); } };
+  return null;
+}
+{ const _l = nbLabel, _a = nbAction;
+  nbLabel = function () { const r = _l(); if (r) return r; try { const q = here(); return q ? q.t : ''; } catch (e) { LOG(e); return ''; } };
+  nbAction = function () { if (_a()) return true; try { const q = here(); if (q) { q.f(); return true; } } catch (e) { LOG(e); } return false; }; }
+// ---- Stadtaufbau ----
+{ const _s = nbSetup; nbSetup = function (group, boxes) { const r = _s.apply(this, arguments); try { buildHideout(group, boxes); } catch (e) { LOG(e); } return r; }; }
+{ const _b = p178Busy; p178Busy = function (x, z, pad) { return _b(x, z, pad) || (x > 398 && x < 449 && z > 431 && z < 461); }; }
+// ---- Karte ----
+{ const _m = msnDraw; msnDraw = function (g, px, r) { _m(g, px, r); try { if (mapId !== 'city') return; const s = S(); if (!s || s.ch < 0) return;
+    g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+    const [a, b] = px(HQ.x, HQ.z); g.fillStyle = 'rgba(20,12,30,0.95)'; g.strokeStyle = s.raid ? '#ff5a4a' : '#a98bff'; g.lineWidth = Math.max(1.5, r * 0.2); g.beginPath(); g.arc(a, b, r * 1.1, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#cbb8ff'; g.font = '700 ' + Math.round(r * 0.9) + 'px Arial'; g.fillText('V', a, b + r * 0.05);
+    if (s.deal) { const [c, d] = px(s.deal.x, s.deal.z), k = 1 + Math.sin(performance.now() / 220) * 0.18; g.strokeStyle = '#a98bff'; g.lineWidth = r * 0.3; g.beginPath(); g.arc(c, d, r * 1.25 * k, 0, 7); g.stroke(); g.fillStyle = '#a98bff'; g.beginPath(); g.arc(c, d, r * 0.55, 0, 7); g.fill(); }
+    if (s.ch >= 2) for (const k2 in DIST) { const T = s.turf[k2], [c, d] = px(DIST[k2].c[0], DIST[k2].c[1]); if (T.me >= 60 && T.me > T.kob) { g.fillStyle = 'rgba(169,139,255,0.9)'; g.font = '700 ' + Math.round(r * 0.75) + 'px Arial'; g.fillText('♛', c, d); } }
+    g.restore(); } catch (e) { LOG(e); } }; }
+// ---- Takt ----
+let acc = 0, slow = 0;
+function visTick(dt) {
+  const [x, z] = pos(), near = Math.hypot(x - HQ.x, z - HQ.z) < 130, s = S();
+  if (near && W3.grow) for (let i = 0; i < W3.boxes.length; i++) { const b = W3.boxes[i]; if (!b.g || !b.g.visible || !b.mx) continue; const bb = s.boxes[i];
+    if (b.grow) { const D = W3.growClip.duration, t = bb ? (bb.ready ? 1 : clamp(bb.g / bb.dur, 0, 1)) : 0; b.grow.time = Math.min(D - 0.001, t * D); }
+    if (b.fan) b.fan.paused = !bb; b.mx.update(bb ? dt : 0.0001); }
+  // Figuren
+  const st0 = curStep();
+  if (s.ch === 0 && s.step <= 2) npcAt('mo', [SPOT.door[0] + 1.6, SPOT.door[1] - 1.9], 2, 'daniel');
+  if (s.ch === 3 && s.step <= 2) npcAt('ida', [SPOT.labDoor[0] + 1.4, SPOT.labDoor[1] - 1.2], 1, 'lena');
+  if (s.deal) { const ci = CUST.findIndex(q => q[0] === s.deal.c), figs = ['nina', 'kevin', 'sophie', 'marco', 'mia', 'moto', 'lena', 'daniel']; npcAt('kunde', [s.deal.x, s.deal.z], ci < 0 ? 3 : ci, s.deal.c === 'kap' ? 'marco' : figs[(ci < 0 ? 3 : ci) % figs.length]); }
+  if (s.ch === 5 && s.step === 2) { plPrep(); npcAt('viktor', PL.hafen, 4, 'schatten'); }
+  npcTick(dt);
+  // Strahlen: Uebergabe, Kapitelziel, Razzia
+  beacon('deal', s.deal ? [s.deal.x, s.deal.z] : null, '#a35cff');
+  let tgt = null; try { tgt = !s.deal && st0 && st0.at ? st0.at() : null; } catch (e) {} if (tgt && dist(tgt) < 6) tgt = null; beacon('ziel', s.raid ? SPOT.door : tgt, s.raid ? '#ff4a3a' : '#e9b949');
+  if (W3.bulbM) W3.bulbM.emissiveIntensity = near ? 0.9 : 0.25;
+}
+function tick(dt) {
+  if (!S()) return; dt = Math.min(dt, 0.1); const s = S();
+  if (mapId !== 'city' || !city) return;
+  stepGrow(dt); stepJobs(dt); stepRaid(dt); stepKapCtl(dt);
+  if (!P221.ready) { try { p221SubTick(isRunning() ? dt : 0); } catch (e) {} }
+  try { visTick(dt); } catch (e) { LOG(e); }
+  acc += dt; if (acc < 1) return; acc -= 1;
+  const m = 1 / 60;
+  storyTick(); stepOrders(1); stepKobra(1); stepPool(); stepDealers(m); stepTurf(m); stepSusp(m);
+  if (wantedStars() && bagUsed()) addSusp(0.05);
+  objTick(); if (U.ui.open) render();
+  if (++slow % 20 === 0) { refreshHideout(); save(); }
+}
+{ const _t = nbTick; nbTick = function (dt) { _t(dt); try { tick(dt); } catch (e) { LOG(e); } }; }
+// ---- Debug ----
+Object.assign(U, { here, tick, chStart, storyTick, newOrder, accept, handover, plant, water, harvest, cookStart, buySup, buyUpg, pack, hireD, giveD, collectD, startRaid, hideAll, wash, presence, kobFight, mgOpen, mgHit, mg, SPOT, PROD, DIST, curStep, rankName, bagUsed, cnt });
+try { (window.__apexDebug = window.__apexDebug || {}).P237 = U; } catch (e) {}
+U.ready = true;
+})();
