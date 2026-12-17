@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.125",
- "built": "2026-12-17T09:50:51Z",
+ "version": "1.0.126",
+ "built": "2026-12-17T10:00:04Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16760552,
-   "sha256": "19fe1df2d3b7d9933f2bd72644e325f4e3b0ec80af0faf8063d012d60ef467c4"
+   "size": 16760840,
+   "sha256": "33a9ebf3ac13e2fb1a31a68be567ad95bf30850cdeca80388aee25b07c410a51"
   },
   "apex-server.js": {
    "size": 25619,
@@ -450,6 +450,10 @@
   "p233-city.txt": {
    "size": 14834,
    "sha256": "6817b20e5b39943214a04bafd4eec719bb9a6312895f2bdb2848d726d8bf565a"
+  },
+  "p234-look.txt": {
+   "size": 8307,
+   "sha256": "c0cd09b5ca5ef021d344cd18398b17f76ed1f1a8fb28eed148528da3aa730401"
   },
   "parkhaus.txt": {
    "size": 1777640,

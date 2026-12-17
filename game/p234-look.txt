@@ -1,0 +1,97 @@
+// p234 Qualitaetsstufen, Nachtfenster, Baumkronen (Version 1.0.126)
+//  - Einstellungen > Grafik: AUTOMATISCH / ULTRA / HOCH / MITTEL / NIEDRIG. MITTEL = Stufe 1 (Schatten an, ohne Nachbearbeitung),
+//    NIEDRIG schaltet zusaetzlich die schweren Effekte (Spiegelungen, Fassaden-Relief, Schnee-Flocken-Menge) ab. Tablet/Handy bleibt Stufe 3.
+//  - Beleuchtete Fenster nachts: 512er Leuchtbild statt 64er, jedes Fenster mit Deckenlicht-Verlauf, Moebel-Schatten,
+//    Vorhaengen oder Jalousien, Fernseh-Blau, Fensterkreuz. Gleiche Fenster wie vorher (gleiche Lage, gleiche an/aus).
+//  - Baumkronen: Innen dunkler / aussen heller (Eigenschatten), Gegenlicht scheint durch die Blaetter (warm), wenn man in die Sonne schaut.
+// Debug: __apexDebug.P234 (err, n:{win, tree}, off).
+const P234 = { err: null, n: { win: 0, tree: 0 }, winDone: false, off: false };
+// ---- Qualitaetsstufen ----
+const p234GfxOrig = gfxLevel;
+gfxLevel = function () { if (!isTab() && SET.gfx === 'mid') return 1; return p234GfxOrig(); };
+const p234HiOrig = p195Hi;
+p195Hi = function () { if (SET.gfx === 'low' && !P234.off) return false; return p234HiOrig(); };
+(() => {
+  const seg = document.querySelector('#settings .seg[data-key="gfx"]'); if (!seg) return;
+  const lab = { auto: 'automatisch', ultra: 'Ultra', high: 'Hoch', mid: 'Mittel', low: 'Niedrig' };
+  if (!seg.querySelector('[data-v="mid"]')) { const b = document.createElement('button'); b.type = 'button'; b.dataset.v = 'mid'; seg.insertBefore(b, seg.querySelector('[data-v="low"]')); }
+  seg.querySelectorAll('button').forEach(b => { if (lab[b.dataset.v]) b.textContent = lab[b.dataset.v]; b.setAttribute('aria-pressed', String(SET.gfx === b.dataset.v)); });
+  const row = seg.parentElement && seg.parentElement.querySelector('span'); if (row) row.textContent = 'Grafik-Qualität (automatisch passt sich deinem Gerät an)';
+  if (SET.gfx === 'mid') { try { applyGfx(); } catch (e) { P234.err = 'gfx ' + e; } }
+})();
+// ---- Nachtfenster ----
+function p234Win(m, st, seed) {
+  const old = m.emissiveMap, mask = m.map && m.map.winTex; if (!old || !old.image || !mask || !mask.image || !old.image.getContext || !mask.image.getContext) return false;
+  const ld = old.image.getContext('2d').getImageData(0, 0, 64, 64).data, md = mask.image.getContext('2d').getImageData(0, 0, 128, 128).data;
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const r = rng(seed); let any = 0;
+  for (let cy = 0; cy < 4; cy++) for (let cx = 0; cx < 4; cx++) {
+    let x0 = 99, y0 = 99, x1 = -1, y1 = -1;
+    for (let y = cy * 32; y < cy * 32 + 32; y++) for (let x = cx * 32; x < cx * 32 + 32; x++) if (md[(y * 128 + x) * 4] > 128) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    if (x1 < 0) continue;
+    const wx = x0 * 4, wy = y0 * 4, ww = (x1 - x0 + 1) * 4, wh = (y1 - y0 + 1) * 4;
+    const li = (((((y0 + y1) >> 1) >> 1) * 64) + (((x0 + x1) >> 1) >> 1)) * 4, R0 = ld[li], G0 = ld[li + 1], B0 = ld[li + 2];
+    const lit = R0 + G0 + B0 > 60;
+    if (!lit) { if (r() < 0.12) { g.fillStyle = 'rgba(120,90,60,0.22)'; g.fillRect(wx, wy, ww, wh); } continue; }
+    any++;
+    const tv = r() < 0.1, col = tv ? [120, 160, 255] : [R0, G0, B0], k = 0.88 + r() * 0.22;
+    const cs = (f, a) => 'rgba(' + col.map(v => Math.min(255, v * f * k) | 0).join(',') + ',' + (a === undefined ? 1 : a) + ')';
+    // Raum: oben hell (Deckenlicht), unten dunkler
+    const gr = g.createLinearGradient(0, wy, 0, wy + wh); gr.addColorStop(0, cs(1.0)); gr.addColorStop(0.55, cs(0.72)); gr.addColorStop(1, cs(0.5));
+    g.fillStyle = gr; g.fillRect(wx, wy, ww, wh);
+    const lx = wx + ww * (0.3 + r() * 0.4), rg = g.createRadialGradient(lx, wy + wh * 0.12, 1, lx, wy + wh * 0.12, ww * 0.7);
+    rg.addColorStop(0, 'rgba(255,250,235,0.55)'); rg.addColorStop(1, 'rgba(255,250,235,0)'); g.fillStyle = rg; g.fillRect(wx, wy, ww, wh);
+    // Moebel/Personen als dunkle Formen unten
+    g.fillStyle = 'rgba(18,12,8,0.55)';
+    const nf = 1 + Math.floor(r() * 3); for (let i = 0; i < nf; i++) { const fw = ww * (0.15 + r() * 0.3), fh = wh * (0.12 + r() * 0.3); g.fillRect(wx + r() * (ww - fw), wy + wh - fh, fw, fh); }
+    if (r() < 0.18) { const px = wx + ww * (0.2 + r() * 0.6), pw = ww * 0.09; g.fillStyle = 'rgba(14,10,8,0.7)'; g.fillRect(px - pw / 2, wy + wh * 0.42, pw, wh * 0.58); g.beginPath(); g.arc(px, wy + wh * 0.36, pw * 0.62, 0, 6.3); g.fill(); }
+    const v = r();
+    if (v < 0.3) { g.fillStyle = 'rgba(30,22,14,0.38)'; for (let y = wy + 3; y < wy + wh * (0.5 + r() * 0.5); y += 6) g.fillRect(wx, y, ww, 2.5); }   // Jalousie
+    else if (v < 0.65) { const cc = cs(0.55, 0.85); g.fillStyle = cc; const a = ww * (0.18 + r() * 0.15); g.fillRect(wx, wy, a, wh); g.fillRect(wx + ww - a * (0.6 + r() * 0.6), wy, a, wh);   // Vorhaenge
+      g.fillStyle = 'rgba(0,0,0,0.18)'; for (let x = wx + 3; x < wx + a; x += 7) g.fillRect(x, wy, 2, wh); }
+    // Fensterkreuz
+    g.fillStyle = 'rgba(10,8,6,0.9)'; g.fillRect(wx + ww / 2 - 3, wy, 6, wh); if (!st.tall) g.fillRect(wx, wy + wh * 0.38 - 2, ww, 5);
+    g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(wx, wy, ww, 4); g.fillRect(wx, wy, 4, wh);
+  }
+  if (!any) return false;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.repeat.copy(old.repeat); t.offset.copy(old.offset);
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  m.emissiveMap = t; m.needsUpdate = true; return true;
+}
+// ---- Baumkronen ----
+function p234Tree(im) {
+  const m = im && im.material; if (!m || m.userData.p234 || !(m.alphaTest > 0) || !im.geometry) return false;
+  const gq = im.geometry; if (!gq.boundingBox) gq.computeBoundingBox(); const bb = gq.boundingBox;
+  const y0 = bb.min.y, hy = Math.max(0.01, bb.max.y - y0), cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2, rr = Math.max(0.01, Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2);
+  const f = v => v.toFixed(4);
+  m.userData.p234 = 1;
+  const prev = m.onBeforeCompile, prevKey = Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey') ? m.customProgramCacheKey : null;
+  m.onBeforeCompile = function (sh, rd) {
+    if (prev) prev.call(this, sh, rd);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vP234a;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvP234a = clamp((position.y - ' + f(y0) + ') / ' + f(hy) + ', 0.0, 1.0) * 0.6 + clamp(length(position.xz - vec2(' + f(cx) + ', ' + f(cz) + ')) / ' + f(rr) + ', 0.0, 1.0) * 0.4;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vP234a;')
+      .replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb *= mix(0.55, 1.1, vP234a);\n#ifdef USE_FOG\n\t{ float p234t = pow(max(dot(normalize(vP229V), p229Sun), 0.0), 4.0); gl_FragColor.rgb += diffuseColor.rgb * vec3(1.0, 0.95, 0.6) * p229SunC * p234t * (0.5 + 0.7 * vP234a); }\n#endif\n#include <tonemapping_fragment>');
+  };
+  m.customProgramCacheKey = function () { return (prevKey ? prevKey.call(this) : (prev ? prev.toString() : '')) + '|p234t'; };
+  m.needsUpdate = true; return true;
+}
+function p234Tick() {
+  if (typeof city === 'undefined' || !city || !city.group) return;
+  if (!P234.winDone && p195Hi()) {
+    P234.winDone = true;
+    const facs = city.group.children.filter(o => o.isMesh && o.material && o.material.userData && o.material.userData.litWin && o.material.map);
+    if (facs.length === FACADES.length) facs.forEach((o, k) => { try { if (p234Win(o.material, FACADES[k], 700 + k)) P234.n.win++; } catch (e) { P234.err = 'win ' + e; } });
+  }
+  P234.tk = (P234.tk || 0) + 1;
+  if (P234.tk % 60 === 1 && p195Hi()) {
+    const ts = [city.props && city.props.tree, MODELS.trackTrees];
+    for (const a of ts) if (a && a[1]) { try { if (p234Tree(a[1])) P234.n.tree++; } catch (e) { P234.err = 'tree ' + e; } }
+  }
+}
+const p234RenderOrig = p200Render;
+p200Render = function () {
+  if (window.__apexDebug && window.__apexDebug.P234 !== P234) window.__apexDebug.P234 = P234;
+  if (mapId === 'city' && !P234.off) { try { p234Tick(); } catch (e) { P234.err = String(e); } }
+  return p234RenderOrig();
+};
