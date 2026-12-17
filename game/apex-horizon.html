@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.122 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.123 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -23497,6 +23497,25 @@ try { const x = new XMLHttpRequest(); x.open('GET', 'p232-weather.txt', false); 
     NC_SPOTS.push([k, 0, 10.6, 0]);   // vorne in der Mitte, zwischen Orange Thunder und Shadow Stallion
   }
 } catch (e) { console.error('p230', e); } }
+// ---- p231-bridge.js (v1.0.119) ----
+// Handy + Computer (p231): kleine Bruecke im Spiel-Code, der Rest liegt in p231-geraete.txt (wird nachgeladen, HTML ist fast voll).
+const P231B = { ui: () => false, lab: () => '', act: () => false, cam: () => {}, chat: () => {}, loaded: false, err: '' };
+{ const _r = isRunning; isRunning = function () { return _r() && !P231B.ui(); }; }
+{ const _l = nbLabel; nbLabel = function () { try { const a = P231B.lab(); if (a) return a; } catch (e) { P231B.err = String(e); } return _l(); }; }
+{ const _a = nbAction; nbAction = function () { try { if (P231B.act()) return true; } catch (e) { P231B.err = String(e); } return _a(); }; }
+{ const _v = vcCam; vcCam = function () { _v(); try { P231B.cam(); } catch (e) { P231B.err = String(e); } }; }
+{ const _c = mpChatLine; mpChatLine = function (n, m) { try { P231B.chat(n, m); } catch (e) {} return _c(n, m); }; }
+window.__p231 = { B: P231B, SAVE, MONEY, fmtEuro, invCount, renderPhone, toast, playClick, playCash, writeSave, setWaypoint, openBigMap, MSN, msnBusy, msnSave, msnPos,
+  SG, sgOffers, sgMake, sgBegin, sgMonZone, twFirmRows, vcOpen, vcDeskNear, VC, KEL, TW, HOUSES, FURNITURE, CITY, SEATS, CHAIR, sitDown, standUp, keys, foot, PAD, W, st, MP, mpSendChat,
+  P218, p218El, p218Load, p218Play, p218RadioSet, DN, p204Weather, WANTED, wantedStars, MM, ROUTE, ownHouse, towCar, DMG, P217, camera, scene, renderer,
+  get HOME() { return HOME; }, get onFoot() { return onFoot; }, get mapId() { return mapId; }, get audio() { return audio; }, get soundOn() { return soundOn; }, get curCar() { return curCar; },
+  running: () => isRunning(), snap: () => { snapCamera = true; } };
+(function p231Load() {
+  const run = (code) => { const s = document.createElement('script'); s.textContent = code; document.head.appendChild(s); if (!P231B.loaded) { try { (0, eval)(code); } catch (e) { P231B.err = 'eval: ' + e; } } };
+  const x = new XMLHttpRequest(); x.open('GET', 'p231-geraete.txt');
+  x.onload = () => { if ((x.status === 200 || x.status === 0) && x.responseText.length > 1000) run(x.responseText); else P231B.err = 'p231-geraete.txt ' + x.status; };
+  x.onerror = () => { P231B.err = 'p231-geraete.txt Netz'; }; x.send();
+})();
 updateCamera(0);
 drawGauge();
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); try { writeSave(true); } catch (_) {} try { toast('Grafik wird neu geladen ...'); } catch (_) {} setTimeout(() => location.reload(), 2500); }, false);

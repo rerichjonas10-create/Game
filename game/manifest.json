@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.122",
- "built": "2026-12-17T09:29:13Z",
+ "version": "1.0.123",
+ "built": "2026-12-17T09:37:37Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16757909,
-   "sha256": "751d8ca52923c6d44f22203a8b25002fcae8b642aa29dcab44dd9e8bc3a3d4b2"
+   "size": 16760125,
+   "sha256": "d57b385bf8852fb752b573ead03b61bdf51fa7799c58d6e2528e28c1b6fb9a86"
   },
   "apex-server.js": {
    "size": 25936,
@@ -438,6 +438,10 @@
   "p229-real.txt": {
    "size": 10886,
    "sha256": "fc260a71891f048a7769f004bb54062ac1a3319ab9291c50c17226e607708ec2"
+  },
+  "p231-geraete.txt": {
+   "size": 264073,
+   "sha256": "24b8d3ae6142c78d3830e3f763f81a63436781f42869df91557c82fdbd1a89b0"
   },
   "p232-weather.txt": {
    "size": 9887,
