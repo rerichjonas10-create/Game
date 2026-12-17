@@ -1,0 +1,132 @@
+// p232 Wetter und Tageszeiten wie auf Jonas' Referenzbild (v1.0.120; nach p229, braucht dessen Dunst-Varying vP229V)
+//  - Neues Wetter SCHNEE: fallende Flocken (eine Zeichnung, im Shader bewegt), Schneedecke auf allen nach oben zeigenden Flaechen
+//    (im Fog-Baustein aller Materialien, Flaechen-Normale aus Bildschirm-Ableitungen, unterhalb Meereshoehe nie), kaltes, graues Licht.
+//    Einstellungen > Wetter: neuer Knopf "Schnee"; bei "wechselnd" schneit es in einem Teil der Abschnitte (gleich fuer alle Spieler).
+//  - Sonnenuntergang kraeftiger (Orange/Rot unten, Violett oben), Nacht mit leuchtendem Stadthimmel am Horizont.
+//  - Starkregen: Tropfen auf der Kamera (nur Nachbearbeitung, nur draussen).
+// Debug: __apexDebug.P232 (off, force = 'snow'|null, s = Schneefall 0..1, cov = Schneedecke 0..1, drops).
+const P232 = { off: false, force: null, s: 0, cov: 0, drops: 1, seaY: 0.12, err: null, mesh: null, N: 7000,
+  U: { x: 0, y: 0.12, z: 1 }, _c: new THREE.Color(), t0: performance.now() };
+(() => {   // Schneedecke im Fog-Baustein (laeuft nach p229, gleicher Shader-Abschnitt)
+  const C = THREE.ShaderChunk, a = 'float p229m = max(';
+  if (C.fog_fragment.indexOf(a) < 0) { P232.err = 'p229 fehlt'; return; }
+  C.fog_pars_fragment = C.fog_pars_fragment.replace('uniform vec3 p229Sun, p229SunC;', 'uniform vec3 p229Sun, p229SunC, p232S;');
+  C.fog_fragment = C.fog_fragment.replace(a, `#if __VERSION__ >= 300
+	if ( p232S.x > 0.001 ) {
+		vec3 p232n = normalize( cross( dFdx( vP229V ), dFdy( vP229V ) ) );
+		float p232u = dot( p232n, ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+		vec3 p232w = transpose( mat3( viewMatrix ) ) * ( vP229V - viewMatrix[ 3 ].xyz );
+		vec2 p232g = floor( p232w.xz * 1.7 );
+		float p232r = fract( sin( dot( p232g, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+		float p232b = fract( sin( dot( floor( p232w.xz * 0.12 ), vec2( 39.3468, 11.135 ) ) ) * 24634.6345 );
+		float p232k = smoothstep( 0.35, 0.75, p232u ) * smoothstep( 0.0, 0.25, p232S.x * 1.25 - p232b * 0.25 ) * ( 0.82 + 0.18 * p232r ) * step( p232S.y, p232w.y );
+		float p232l = dot( gl_FragColor.rgb, vec3( 0.3, 0.59, 0.11 ) );
+		vec3 p232c = vec3( 0.86, 0.89, 0.95 ) * clamp( 0.5 + p232l * 1.05, 0.4, 1.06 ) * p232S.z;
+		gl_FragColor.rgb = mix( gl_FragColor.rgb, p232c, p232k * min( 1.0, p232S.x * 1.4 ) );
+	}
+#endif
+	` + a);
+  for (const k of ['basic', 'lambert', 'phong', 'standard', 'physical', 'toon', 'matcap', 'points', 'sprite', 'dashed']) {
+    const L = THREE.ShaderLib[k]; if (L && L.uniforms && L.uniforms.p229Sun) L.uniforms.p232S = { value: P232.U };
+  }
+})();
+// Himmelsfarben: Abendrot kraeftiger, Nacht mit Stadtlicht am Horizont
+try {
+  P190_SKY.dusk.splice(0, 4, '#272552', '#7d4a78', '#f0783c', '#ffb257');
+  P190_SKY.night.splice(0, 4, '#03050c', '#080d1c', '#1a1c36', '#3a2d55');
+  DN_FOG.dusk.set('#d1906a');
+  DN_FOG.night.set('#151729');   // Stadtlicht im Nachtdunst (leicht violett)
+} catch (e) { P232.err = String(e); }
+function p232Want() {   // 0/1: schneit es laut Wetterplan?
+  if (P232.force === 'snow') return 1; if (P232.force === 'none') return 0;
+  if (typeof P195 !== 'undefined' && (P195.force === 0 || P195.force === 1)) return 0;
+  const wx = SET.wx || 'mix'; if (wx === 'snow') return 1; if (wx !== 'mix') return 0;
+  const slot = Math.floor(Date.now() / 420000), h = Math.abs(Math.sin(slot * 12.9898 + 4.1) * 43758.5453) % 1;
+  return h >= 0.53 && h < 0.61 ? 1 : 0;   // vorher "Sonne"
+}
+const p232RainOrig = p195RainNow;
+p195RainNow = function () { if (!P232.off && (SET.wx === 'snow' || P232.force === 'snow')) return 0; return p232RainOrig(); };
+const p232WxOrig = p204Weather;
+p204Weather = function () { const w = p232WxOrig(); return !P232.off && (P232.s > 0.05 || p232Want()) && (w === 'sun' || w === 'fog') ? 'cloud' : w; };
+// Licht bei Schnee: kalt, grau, heller Dunst (nach allen anderen Lichtanpassungen)
+const p232DnOrig = updateDayNight;
+updateDayNight = function (dt) {
+  const n0 = typeof DN !== 'undefined' ? DN.next : 0;
+  p232DnOrig(dt);
+  if (mapId !== 'city' || !DN.init || DN.next === n0) return;
+  try {
+    const s = P232.off ? 0 : P232.s;
+    if (s > 0.001) {
+      sun.intensity *= 1 - 0.75 * s; HEMI.intensity *= 1 + 0.35 * s * DN.light;
+      HEMI.color.lerp(P232._c.set('#dfe6f0'), 0.6 * s); HEMI.groundColor.lerp(P232._c.set('#b9c2cc'), 0.5 * s);
+      scene.fog.color.lerp(P232._c.set(DN.light > 0.4 ? '#d9dee5' : '#3a4250'), 0.7 * s);
+    }
+    P232.U.z = 0.32 + 0.68 * Math.min(1, DN.light * 1.2);
+  } catch (e) { P232.err = String(e); }
+};
+function p232Mesh() {
+  const N = p195Hi() ? P232.N : 2500, pos = new Float32Array(N * 3), rnd = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pos[i * 3] = Math.random(); pos[i * 3 + 1] = Math.random(); pos[i * 3 + 2] = Math.random(); rnd[i] = Math.random(); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aR', new THREE.BufferAttribute(rnd, 1));
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: false,
+    uniforms: { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uA: { value: 0 }, uL: { value: 1 }, uPx: { value: 1 } },
+    vertexShader: `attribute float aR; uniform float uT, uA, uPx; uniform vec3 uC; varying float vA;
+void main(){ vec3 B = vec3(48.0, 26.0, 48.0);
+  vec3 q = position * B + vec3(sin(uT * 0.7 + aR * 40.0) * 1.2 + uT * 0.8, -uT * (1.1 + 0.9 * aR), cos(uT * 0.5 + aR * 25.0) * 1.2);
+  q = mod(q - uC, B) - B * 0.5; vec4 mv = modelViewMatrix * vec4(uC + q, 1.0);
+  gl_Position = projectionMatrix * mv; float d = -mv.z;
+  gl_PointSize = (0.05 + 0.06 * aR) * uPx * 520.0 / max(d, 0.5);
+  vA = uA * step(aR, uA) * smoothstep(26.0, 14.0, d) * smoothstep(0.4, 1.5, d); }`,
+    fragmentShader: `uniform float uL; varying float vA; void main(){ vec2 p = gl_PointCoord - 0.5; float a = smoothstep(0.5, 0.15, length(p)) * vA * 0.85;
+  if (a < 0.01) discard; gl_FragColor = vec4(vec3(0.95, 0.97, 1.0) * uL, a); }` });
+  const mesh = new THREE.Points(g, m); mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.name = 'p232Snow'; scene.add(mesh); P232.mesh = mesh;
+}
+function p232Tick(dt) {
+  const city = !P232.off && mapId === 'city' && typeof DN !== 'undefined' && DN.init;
+  const want = city ? p232Want() : 0;
+  P232.s += (want - P232.s) * Math.min(1, dt / 15);
+  P232.cov += ((P232.s > 0.4 ? 1 : 0) - P232.cov) * Math.min(1, dt / (P232.s > 0.4 ? 70 : 120));
+  if (!city) { P232.U.x = 0; if (P232.mesh) P232.mesh.visible = false; return; }
+  P232.U.x = P232.cov < 0.002 ? 0 : P232.cov; P232.U.y = P232.seaY;
+  const vis = P232.s > 0.01 && !(typeof p195Indoor === 'function' && p195Indoor());
+  if (vis && !P232.mesh) p232Mesh();
+  if (P232.mesh) { P232.mesh.visible = vis; if (vis) { const u = P232.mesh.material.uniforms;
+    u.uT.value = (performance.now() - P232.t0) / 1000; u.uC.value.copy(camera.position); u.uA.value = P232.s; u.uL.value = 0.35 + 0.65 * Math.min(1, DN.light * 1.3) + 0.15 * DN.night;
+    u.uPx.value = renderer.getPixelRatio() * (renderer.domElement.height / renderer.getPixelRatio()) / 720; } }
+}
+// Regentropfen auf der Kamera (in den Zusammensetz-Shader von P190/P229)
+function p232Comp(M) {
+  const s = M.comp.fragmentShader;
+  if (!M.comp.userData.p229 || M.comp.userData.p232 || s.indexOf('vec3 c = texture2D(t, vUv).rgb;') < 0) return;
+  M.comp.uniforms.dr = { value: 0 };
+  M.comp.fragmentShader = s.replace('varying vec2 vUv;', `varying vec2 vUv; uniform float dr;
+vec3 p232Drop(vec2 uv, float ra, float tt){ vec2 g = uv * vec2(ra, 1.0) * 7.0; vec2 id = floor(g), f = fract(g) - 0.5; vec3 r = vec3(0.0);
+  float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.55), h2 = fract(h * 91.7);
+  float life = fract(tt * (0.12 + 0.1 * h2) + h); vec2 c = vec2(h - 0.5, h2 - 0.5) * 0.6 - vec2(0.0, life * life * 0.35);
+  float rad = 0.07 + 0.09 * h2; vec2 d = f - c; float k = smoothstep(rad, rad * 0.6, length(d * vec2(1.0, 0.8))) * step(0.55, h) * (1.0 - life);
+  return vec3(-d * k * 0.06, k); }`).replace('void main(){', 'void main(){ vec2 uvR = vUv; float dk = 0.0;\n  if (dr > 0.0) { vec3 q = p232Drop(vUv, asp, tm); uvR += q.xy * dr; dk = q.z * dr; }')
+    .replace('vec3 c = texture2D(t, vUv).rgb;', 'vec3 c = texture2D(t, uvR).rgb * (1.0 - 0.08 * dk);');
+  M.comp.needsUpdate = true; M.comp.userData.p232 = 1;
+}
+const p232PassOrig = p190Pass;
+p190Pass = function (mat, target) {
+  try { if (P190.mats && mat === P190.mats.comp) { p232Comp(P190.mats); const u = mat.uniforms.dr; if (u) {
+    const out = !(typeof p195Indoor === 'function' && p195Indoor()) && !(typeof camMode !== 'undefined' && camMode === 'cockpit');
+    u.value = !P232.off && P232.drops && out && mapId === 'city' ? Math.max(0, (P195.r - 0.35) / 0.65) : 0; } } } catch (e) { P232.err = String(e); }
+  return p232PassOrig(mat, target);
+};
+const p232RenderOrig = p200Render;
+const _p232Clk = { t: 0 };
+p200Render = function () {
+  if (window.__apexDebug && window.__apexDebug.P232 !== P232) window.__apexDebug.P232 = P232;
+  const now = performance.now(), dt = _p232Clk.t ? Math.min(0.1, (now - _p232Clk.t) / 1000) : 0.016; _p232Clk.t = now;
+  try { p232Tick(dt); } catch (e) { P232.err = String(e); }
+  const f = scene.fog, s = P232.off || mapId !== 'city' ? 0 : P232.s;
+  if (!f || s < 0.001) return p232RenderOrig();
+  const n0 = f.near, f0 = f.far; f.near = n0 * (1 - 0.45 * s); f.far = f0 * (1 - 0.35 * s);   // Schneetreiben: kuerzere Sicht
+  try { return p232RenderOrig(); } finally { f.near = n0; f.far = f0; }
+};
+// Einstellungen > Wetter: Knopf "Schnee"
+try { const seg = document.querySelector('#settings .seg[data-key="wx"]');
+  if (seg && !seg.querySelector('[data-v="snow"]')) { const b = document.createElement('button'); b.type = 'button'; b.dataset.v = 'snow'; b.textContent = 'Schnee'; seg.appendChild(b);
+    b.setAttribute('aria-pressed', String(SET.wx === 'snow')); } } catch (e) { P232.err = String(e); }

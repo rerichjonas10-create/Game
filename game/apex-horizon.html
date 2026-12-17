@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.119 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.122 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -23423,7 +23423,7 @@ try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apex
 // (Werkzeug: p221/voice-pack.py). P221V_HAVE nennt die Nummern, die mitgeliefert werden. Ist die Liste leer, wird nichts
 // geladen und nichts abgespielt: dann bleibt es beim Untertitel mit dem kurzen Funk-Ton. Der Untertitel bleibt immer stehen
 // und richtet sich nach der Laenge der Aufnahme. "Weiter" (Enter/Tippen) und Pause halten die Aufnahme an; das Autoradio wird beim Sprechen leiser.
-const P221V_HAVE = [];
+const P221V_HAVE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33];
 const P221V = { on: true, err: '', VOL: 0.9, nr: new Map(), have: new Set(P221V_HAVE), pack: null, load: 0, url: {}, el: null, g: null, cur: null, curNr: 0, held: false, wait: null, waitT: 0, duck: null, n: 0,
   INTRO: ['Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Meridia gezogen.', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.'] };
 function p221vIndex() {   // Satz -> Nummer (gleiche Zaehlung wie die Liste)
@@ -23480,6 +23480,23 @@ try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apex
 
 // p229 Fotorealistischer Look: Code in p229-real.txt (synchron, damit die Shader-Bausteine vor dem ersten Bild geaendert sind)
 try { const x = new XMLHttpRequest(); x.open('GET', 'p229-real.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p229') === 0) eval(x.responseText); } catch (e) { console.error('p229', e); }
+// p232 Wetter/Tageszeiten (Schnee, Abendrot, Stadtnacht, Tropfen auf der Kamera): Code in p232-weather.txt
+try { const x = new XMLHttpRequest(); x.open('GET', 'p232-weather.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p232') === 0) eval(x.responseText); } catch (e) { console.error('p232', e); }
+// p230 (v1.0.120): Jonas' Sportwagen "Weisser Falke RS" (Meshy-Modell, Marken/Schriftzuege/Kennzeichen entfernt) im Autohaus APEX MOTORS, wie die p183-Autos.
+{ try {
+  const k = 'falke', id = 'nc_' + k;
+  if (typeof NC !== 'undefined' && !NC.by[id]) {
+    NC.ids.push(id); NC.by[id] = { k, kind: 'Rennsport-Coupé', file: 'nc-falke.txt' };
+    CAR_INFO[id] = { name: 'Weißer Falke RS', ps: 525, price: 72000, col: '#ecece9', eyeY: 1.0, inY: 0.86, sport: true, kind: 'Rennsport-Coupé', nc: true,
+      phys: { mass: 1450, maxTorque: 640, redline: 9000, upRpm: 8600, downRpm: 4500, cdA: 0.32 * 1.95, clA: 0.9, mu: 1.38 } };
+    DEALER_ORDER.push(id);
+    if (typeof TANKS !== 'undefined') TANKS[id] = [64, 1.25];
+    if (typeof P173_DOORLEN !== 'undefined') P173_DOORLEN[id] = 1.2;
+    if (typeof P181_COL !== 'undefined') P181_COL[id] = ['#1c1c1e', '#8a1a1a', '#151517', '#1e1e20'];
+    if (typeof P197 !== 'undefined' && P197.sport) P197.sport[id] = 1;
+    NC_SPOTS.push([k, 0, 10.6, 0]);   // vorne in der Mitte, zwischen Orange Thunder und Shadow Stallion
+  }
+} catch (e) { console.error('p230', e); } }
 updateCamera(0);
 drawGauge();
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); try { writeSave(true); } catch (_) {} try { toast('Grafik wird neu geladen ...'); } catch (_) {} setTimeout(() => location.reload(), 2500); }, false);
