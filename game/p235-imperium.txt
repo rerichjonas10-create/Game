@@ -1,0 +1,773 @@
+// p235 Imperium-System (v1.0.127): Jonas' sechs Firmen-Gebaeude als eigenes Industrie- und Geschaeftsviertel "APEX PARK"
+// am Kasernenweg (zwischen Flughafen und Ostlandstrasse), kaufbar, begehbar, mit Funktionen, Mitarbeitern, Auftraegen,
+// Verbesserungen, Ereignissen (Kontrollen) und eigenem Imperium-Menue. Laeuft im Spiel-Scope (direktes eval), alles in einer IIFE.
+// Modelle: p235-<id>.txt (gzip+base64 der aufbereiteten GLB, tools/prep.mjs), erst in der Naehe geladen (NB-Logik aus p164).
+// Speicher: SAVE.data.p235 (eigener Schluessel, nichts Bestehendes wird ueberschrieben).
+(function () {
+'use strict';
+const P235 = window.__p235 = { err: '', ready: false, ui: { open: false, tab: 'uebersicht' }, b: {}, n: {} };
+const LOG = (e) => { if (!P235.err) P235.err = String(e && e.stack || e).slice(0, 400); console.error('p235', e); };
+// ---- Gelaende ----
+const SITE = { x0: 384, z0: 264, x1: 528, z1: 458, Y: -6.0 };          // ebene Flaeche des Viertels (Hoehe Y)
+const STREET = { x: 460, z0: 254.6, z1: 462, w: 16 };                   // Erschliessungsstrasse "Apex-Allee" (vom Kasernenweg nach Sueden)
+// Gebaeude: Modell-Front = lokal +z. pos = Modellmitte, yaw wie THREE (lokal +z -> Welt (sin yaw, cos yaw)).
+// door = Eingang (lokal, aussen) fuer Kaufen; term = Terminal innen; doors = Oeffnungen (Kollision/Schloss/Animation, wie zones.json)
+const B = {
+  hq: { name: 'Hauptquartier', short: 'HQ', file: 'p235-hauptquartier.txt', x: 506, z: 301, yaw: -Math.PI / 2, R: 44, price: 120000,
+    desc: 'Glas-Zentrale mit Lobby, Büros, Konferenz- und Chefetage. Steuert das ganze Imperium.',
+    door: [0, 14], term: [0, 3.2], termT: 'HQ · ZENTRALE',
+    doors: [{ id: 'front', r: [-4.7, 10.3, 4.7, 11.7], t: 'none' }, { id: 'entry', r: [-2.1, 8.3, 2.1, 9.3], t: 'slide', dx: 1.3, split: 0 }] },
+  lager: { name: 'Hauptlager', short: 'Lager', file: 'p235-hauptlager.txt', x: 497, z: 363, yaw: -Math.PI / 2, R: 38, price: 60000,
+    desc: 'Halle mit Hochregalen und Containern. Lagert Rohstoffe und Waren deines Imperiums.',
+    door: [13, 14.5], term: [13, 8.5], termT: 'LAGER VERWALTEN',
+    doors: [{ id: 'bay1', r: [-13.3, 11.1, -8.7, 12.5], t: 'none' }, { id: 'bay2', r: [-5.3, 11.1, -0.7, 12.5], t: 'none' },
+      { id: 'bay3', r: [2.7, 11.1, 7.3, 12.5], t: 'roll' }, { id: 'entry', r: [11.95, 11.1, 14.05, 12.5], t: 'slide', dx: 1.9 }] },
+  halle: { name: 'Produktionshalle', short: 'Produktion', file: 'p235-produktionshalle.txt', x: 425, z: 397.6, yaw: Math.PI / 2, R: 42, price: 95000,
+    desc: 'Zwei Fertigungslinien mit Robotern, Leitstand und Gewächszelt. Stellt Waren aus Rohstoffen her.',
+    door: [0, 15.5], term: [-16.2, -9.6], termT: 'PRODUKTION STEUERN',
+    doors: [{ id: 'bay1', r: [-14.36, 12.2, -9.64, 13.4], t: 'roll' }, { id: 'bay2', r: [-2.36, 12.2, 2.36, 13.4], t: 'roll' }, { id: 'bay3', r: [9.64, 12.2, 14.36, 13.4], t: 'roll' }] },
+  logistik: { name: 'Logistikzentrum', short: 'Logistik', file: 'p235-logistikzentrum.txt', x: 419.5, z: 315.1, yaw: Math.PI / 2, R: 54, price: 85000,
+    desc: 'Umschlaghalle mit Laderampen, Fuhrpark-Leitstand und eingezäuntem Hof. Hier starten alle Lieferungen.',
+    door: [-4.5, 34.5], term: [8.4, 7.6], termT: 'LIEFERAUFTRÄGE',
+    doors: [{ id: 'gate', r: [-8.5, 31.3, -0.5, 32.7], t: 'slide', dx: -7.9 }, { id: 'entry', r: [17.5, 11.4, 20.5, 12.7], t: 'slide', dx: 1.4, split: 19 }] },
+  garage: { name: 'Fahrzeuggarage', short: 'Garage', file: 'p235-fahrzeuggarage.txt', x: 495.2, z: 425.2, yaw: -Math.PI / 2, R: 40, price: 45000,
+    desc: 'Werkstatt mit vier Hebebühnen, VIP-Showroom und Büro. Stellt deine Fahrzeuge unter.',
+    door: [9.2, 15], term: [11, -8.2], termT: 'GARAGE · FAHRZEUGE',
+    doors: [{ id: 'bay1', r: [-14.7, 12.4, -10.5, 13.6], t: 'none' }, { id: 'bay2', r: [-9.3, 12.4, -5.1, 13.6], t: 'none' }, { id: 'bay3', r: [-3.9, 12.4, 0.3, 13.6], t: 'none' },
+      { id: 'bay4', r: [1.5, 12.4, 5.7, 13.6], t: 'roll' }, { id: 'entry', r: [8.25, 12.6, 10.15, 13.5], t: 'slide', dx: -1.8 }] },
+};
+const ORDER = ['hq', 'lager', 'halle', 'logistik', 'garage', 'villa'];
+P235.B = B; P235.SITE = SITE;
+// Datei-Elemente wie die anderen Modelle (nbLoad liest data-src)
+for (const id in B) { const el = document.createElement('script'); el.type = 'application/octet-stream'; el.id = 'p235' + id + 'Data'; el.dataset.src = B[id].file; document.head.appendChild(el); }
+{ const el = document.createElement('script'); el.type = 'application/octet-stream'; el.id = 'p235growData'; el.dataset.src = 'p235-growbox.txt'; document.head.appendChild(el); }
+// NB-Eintraege (fest platziert): Laden, Sichtbarkeit, Kollision aus dem Modell (vxBuild), Kartenbeschriftung
+for (const id in B) { const D = B[id];
+  NB_DEF['p235_' + id] = { data: 'p235' + id + 'Data', t: D.name, R: D.R, fixed: { x: D.x, z: D.z, yaw: D.yaw, y: SITE.Y + 0.03 }, cs: 0.5, ys: 0.25, holes: D.doors.map(d => d.r), p235: id }; }
+// Gelaende: Flaeche eben auf Hoehe Y, 40 m weicher Uebergang, an Strassen bleibt die Strassenhoehe
+const sOut = (x, z) => rectOut(x, z, SITE.x0, SITE.z0, SITE.x1, SITE.z1);
+{ const _f = p178TerrFlat; p178TerrFlat = function (h, x0, z0, nx, nz, C) { _f(h, x0, z0, nx, nz, C); try {
+    const i0 = Math.max(0, Math.floor((SITE.x0 - 64 - x0) / C)), i1 = Math.min(nx, Math.ceil((SITE.x1 + 64 - x0) / C)), j0 = Math.max(0, Math.floor((SITE.z0 - 64 - z0) / C)), j1 = Math.min(nz, Math.ceil((SITE.z1 + 64 - z0) / C));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = x0 + i * C, z = z0 + j * C, k = j * (nx + 1) + i;
+      let m = smooth01((sOut(x, z) - 6) / 38);
+      const inStreet = Math.abs(x - STREET.x) < STREET.w / 2 + 3 && z > STREET.z0 - 2 && z < STREET.z1;
+      if (!inStreet && m > 0) { const d = countryRoadDist(x, z); if (d < 16) m = Math.max(m, 1 - smooth01((d - 7) / 9)); }
+      h[k] = SITE.Y + (h[k] - SITE.Y) * m; }
+  } catch (e) { LOG(e); } }; }
+{ const _b = p178Busy; p178Busy = function (x, z, pad) { return _b(x, z, pad) || sOut(x, z) < (pad || 0) + 10 || (Math.abs(x - STREET.x) < 14 && z > STREET.z0 - 8 && z < STREET.z1 + 8); }; }
+const inSite = (x, z, m) => x > SITE.x0 - (m || 0) && x < SITE.x1 + (m || 0) && z > SITE.z0 - (m || 0) && z < SITE.z1 + (m || 0);
+P235.inSite = inSite;
+// ---- Wirtschaft (alles fiktiv und abstrakt) ----
+const GOODS = {
+  roh: { n: 'Rohstoffe', val: 9, ico: 'roh' },
+  mod: { n: 'Elektronik-Module', val: 70, ico: 'mod' },
+  teil: { n: 'Ersatzteile', val: 32, ico: 'teil' },
+  spiel: { n: 'Spielwaren-Kits', val: 36, ico: 'spiel' },
+  pfl: { n: 'Zierpflanzen', val: 22, ico: 'pfl' },
+};
+const PRODUCTS = {   // je Charge: Rohstoffe rein, Waren raus, Sekunden
+  teil: { inp: 6, out: 5, sec: 90, txt: 'Fräsen, Prüfen, Verpacken' },
+  spiel: { inp: 8, out: 6, sec: 120, txt: 'Linie A und B, Roboterarme' },
+  mod: { inp: 10, out: 4, sec: 150, txt: 'Bestücken, Löten, Testen' },
+  pfl: { inp: 3, out: 5, sec: 240, txt: 'Gewächszelt mit LED-Licht' },
+};
+// Verbesserungsstufen 1..5: Preis fuer Stufe 2..5
+const UPG = {
+  hq: { n: 'Verwaltung', what: ['max. 6 Mitarbeiter', 'max. 10 Mitarbeiter', 'max. 14 Mitarbeiter', 'max. 18 Mitarbeiter', 'max. 24 Mitarbeiter'], cost: [25000, 50000, 80000, 120000] },
+  lager: { n: 'Regale & Fläche', what: ['400 Plätze', '800 Plätze', '1.400 Plätze', '2.200 Plätze', '3.200 Plätze'], cost: [15000, 30000, 55000, 90000] },
+  halle: { n: 'Maschinen', what: ['1 Linie · Tempo 100 %', '2 Linien · Tempo 120 %', '2 Linien · Tempo 145 %', '3 Linien · Tempo 175 %', '3 Linien · Tempo 210 %'], cost: [20000, 40000, 70000, 110000] },
+  logistik: { n: 'Fuhrpark', what: ['1 Tour gleichzeitig', '2 Touren · +5 % Lohn', '3 Touren · +10 %', '4 Touren · +15 %', '5 Touren · +20 %'], cost: [15000, 35000, 60000, 95000] },
+  garage: { n: 'Stellplätze & Werkstatt', what: ['4 Stellplätze', '6 Stellplätze · Gratis-Reparatur', '8 Stellplätze · Gratis-Tanken', '10 Stellplätze', '12 Stellplätze'], cost: [10000, 20000, 35000, 55000] },
+  villa: { n: 'Einrichtung', what: ['Grundausstattung', 'Lounge · +4 % Erfahrung', 'Wellness · +8 % Erfahrung', 'Kunstsammlung · +12 % Erfahrung', 'Smart-Home · +16 % Erfahrung'], cost: [10000, 25000, 45000, 70000] },
+};
+const CAP = [400, 800, 1400, 2200, 3200], LINES = [1, 2, 2, 3, 3], SPEED = [1, 1.2, 1.45, 1.75, 2.1], TOURS = [1, 2, 3, 4, 5], TOURB = [0, 0.05, 0.1, 0.15, 0.2], GSLOT = [4, 6, 8, 10, 12], STAFFMAX = [6, 10, 14, 18, 24];
+const ROLES = {
+  verwaltung: { n: 'Verwaltung', b: 'hq', eff: '−8 % Behörden-Aufmerksamkeit, −10 % Strafen' },
+  lagerist: { n: 'Lagerist/in', b: 'lager', eff: '+3 % Verkaufspreis, weniger Schwund' },
+  maschinist: { n: 'Maschinenführer/in', b: 'halle', eff: '+12 % Produktionstempo' },
+  fahrer: { n: 'Fahrer/in', b: 'logistik', eff: 'fährt eine Tour selbstständig' },
+  mechaniker: { n: 'Mechaniker/in', b: 'garage', eff: 'repariert und tankt deine Autos in der Garage' },
+};
+const FIRST = ['Lena', 'Tom', 'Mira', 'Jan', 'Sofia', 'Emil', 'Nora', 'Paul', 'Lea', 'Finn', 'Ida', 'Ben', 'Mila', 'Noah', 'Clara', 'Luis', 'Ella', 'Jonas', 'Hanna', 'Elias', 'Zoe', 'Theo', 'Amira', 'Milan', 'Lina', 'Karim', 'Pia', 'Deniz', 'Ronja', 'Malte'];
+const LAST = ['Becker', 'Kaya', 'Wolf', 'Neumann', 'Schulz', 'Krüger', 'Brandt', 'Yilmaz', 'Lorenz', 'Hartmann', 'Vogel', 'Peters', 'Sommer', 'Engel', 'Frank', 'Novak', 'Arslan', 'Roth', 'Busch', 'Keller'];
+const rnd = (a, b) => a + Math.random() * (b - a), rint = (a, b) => Math.floor(rnd(a, b + 1)), pick = (A) => A[Math.floor(Math.random() * A.length)];
+const now = () => Date.now();
+function S() {   // Spielstand (SAVE.data.p235), wird bei Bedarf angelegt
+  const d = SAVE.data; if (!d) return null;
+  if (!d.p235 || d.p235.v !== 1) d.p235 = { v: 1, own: {}, disc: {}, cash: 0, inv: { roh: 0, mod: 0, teil: 0, spiel: 0, pfl: 0 }, orders: [], runs: [], staff: [], pool: [], poolT: 0,
+    con: [], conT: 0, xp: 0, heat: 0, gar: [], mods: {}, ev: null, evT: 240, log: [], fin: [], st: {}, last: now(), wageT: now(), mission: null, villa: 1, made: now() };
+  return d.p235;
+}
+P235.S = S;
+const owns = (id) => { if (id === 'villa') return houseOwned(AUR_LOT); const s = S(); return !!(s && s.own[id]); };
+const lvl = (id) => { const s = S(); if (id === 'villa') return s ? s.villa || 1 : 1; return s && s.own[id] ? s.own[id].lvl : 0; };
+const ownedList = () => ORDER.filter(owns);
+const stat = (k, n) => { const s = S(); s.st[k] = (s.st[k] || 0) + (n === undefined ? 1 : n); };
+function logFin(amount, why) { const s = S(); s.fin.unshift({ t: now(), a: Math.round(amount), w: why }); if (s.fin.length > 40) s.fin.length = 40; if (amount > 0) stat('rev', amount); else stat('exp', -amount); }
+function logEv(txt, ok) { const s = S(); s.log.unshift({ t: now(), txt, ok }); if (s.log.length > 30) s.log.length = 30; }
+function save() { try { writeSave(); } catch (e) {} }
+// Firmenkonto zuerst, Rest aus deinem Geld (Bargeld/Karte)
+function canAfford(n) { const s = S(); return Math.max(0, s.cash) + funds() >= n; }
+function spend(n, why) {
+  const s = S(); n = Math.round(n); if (!canAfford(n)) { toast('Zu wenig Geld: ' + fmtEuro(n) + ' nötig'); return false; }
+  const c = Math.min(Math.max(0, s.cash), n); s.cash -= c; if (n - c > 0) pay(n - c, why);
+  logFin(-n, why); save(); return true;
+}
+function earn(n, why) { const s = S(); n = Math.round(n * (1 + 0.02 * (level() - 1))); s.cash += n; logFin(n, why); save(); return n; }
+// Imperium-Level aus Erfahrung
+const needXP = (L) => Math.round(300 * Math.pow(L, 1.6));
+function level() { const s = S(); if (!s) return 1; let L = 1, x = s.xp; while (L < 30 && x >= needXP(L)) { x -= needXP(L); L++; } return L; }
+function levelProg() { const s = S(); let L = 1, x = s.xp; while (L < 30 && x >= needXP(L)) { x -= needXP(L); L++; } return { L, x, need: needXP(L) }; }
+function addXP(n) { const s = S(); const L0 = level(); s.xp += Math.round(n * (1 + 0.04 * (lvl('villa') - 1) * (owns('villa') ? 1 : 0))); const L1 = level();
+  if (L1 > L0) { toast('Imperium-Level ' + L1 + '! Einnahmen +' + (2 * (L1 - 1)) + ' %'); logEv('Imperium-Level ' + L1 + ' erreicht', true); try { playCash(); } catch (e) {} } }
+// Kennzahlen
+const cap = () => owns('lager') ? CAP[lvl('lager') - 1] : 60;   // ohne Lager: nur ein kleiner Platz im Hof
+const used = () => { const s = S(); let n = 0; for (const k in s.inv) n += s.inv[k]; return n; };
+const staffOf = (role) => S().staff.filter(p => p.role === role);
+const staffMax = () => owns('hq') ? STAFFMAX[lvl('hq') - 1] : 4;
+const sellBonus = () => 1 + 0.03 * Math.min(5, staffOf('lagerist').length);
+const rawPrice = () => { const m = S().mods; return GOODS.roh.val * (m.raw && m.raw.until > now() ? m.raw.f : 1); };
+const sellF = () => { const m = S().mods; return m.sell && m.sell.until > now() ? m.sell.f : 1; };
+const stockValue = () => { const s = S(); let v = 0; for (const k in s.inv) v += s.inv[k] * GOODS[k].val; return Math.round(v); };
+const heatLvl = () => Math.max(0, Math.min(5, Math.floor(S().heat / 20)));
+function addHeat(n) { const s = S(); const k = n > 0 ? Math.max(0.3, 1 - 0.08 * staffOf('verwaltung').length) : 1; s.heat = Math.max(0, Math.min(100, s.heat + n * k)); }
+function prodSpeed() { const L = Math.max(1, lvl('halle')), m = Math.min(staffOf('maschinist').length, LINES[L - 1] * 3), s = S(); return SPEED[L - 1] * (1 + 0.12 * m) * (s.unpaid ? 0.5 : 1); }
+const linesFree = () => LINES[Math.max(1, lvl('halle')) - 1] - S().orders.length;
+const paused = () => { const m = S().mods; return m.pause && m.pause.until > now(); };
+// ---- Produktion ----
+function startOrder(pid, batches) {
+  const s = S(), P = PRODUCTS[pid]; if (!owns('halle')) { toast('Dafür brauchst du die Produktionshalle'); return false; }
+  if (linesFree() <= 0) { toast('Alle Fertigungslinien sind belegt'); return false; }
+  if (paused()) { toast('Die Produktion ruht wegen der Kontrolle'); return false; }
+  const need = P.inp * batches; if (s.inv.roh < need) { toast('Zu wenig Rohstoffe: ' + need + ' nötig'); return false; }
+  s.inv.roh -= need; const dur = Math.round(P.sec * Math.pow(batches, 0.85) / prodSpeed());
+  s.orders.push({ p: pid, n: batches, out: P.out * batches, t0: now(), dur: dur * 1000 }); addHeat(1.2 * batches); stat('orders'); save();
+  toast(GOODS[pid].n + ': Auftrag gestartet (' + fmtTime(dur) + ')'); return true;
+}
+function stepOrders(t) {
+  const s = S(); let changed = false;
+  for (const o of s.orders.slice()) {
+    if (paused()) { o.t0 += 1000; continue; }
+    if (t - o.t0 < o.dur) continue;
+    const room = cap() - used(); if (room < o.out) { if (!o.full) { o.full = true; toast('Lager voll: ' + GOODS[o.p].n + ' warten auf Platz'); } continue; }
+    s.inv[o.p] += o.out; s.orders.splice(s.orders.indexOf(o), 1); stat('prod', o.out); addXP(o.out * 2); changed = true;
+    toast('Produktion fertig: ' + o.out + ' ' + GOODS[o.p].n);
+  }
+  return changed;
+}
+function fmtTime(sec) { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60), r = sec % 60; return m ? m + ':' + String(r).padStart(2, '0') + ' min' : r + ' s'; }
+// ---- Lager ----
+function buyRaw(n) { const room = cap() - used(); n = Math.min(n, room); if (n <= 0) { toast('Kein Platz im Lager'); return false; }
+  if (!spend(n * rawPrice(), 'Rohstoffe (' + n + ')')) return false; S().inv.roh += n; toast(n + ' Rohstoffe eingelagert'); return true; }
+function sellWholesale(k, n) { const s = S(); n = Math.min(n, s.inv[k]); if (n <= 0) return false;
+  s.inv[k] -= n; const v = earn(n * GOODS[k].val * 0.8 * sellBonus() * sellF(), 'Großhandel: ' + n + ' ' + GOODS[k].n); stat('sold', n); addXP(n * 0.5); toast('+' + fmtEuro(v) + ' aufs Firmenkonto'); return true; }
+// ---- Logistik: Lieferauftraege ----
+let PLACES = null;
+function places() {
+  if (PLACES) return PLACES; PLACES = [];
+  try { for (const b of NBW.list) { if (!b.D || b.D.p235 || b.D.park || /pheli|nordtank|modgas/.test(b.id)) continue; PLACES.push({ n: b.D.t, x: b.x, z: b.z, r: Math.max(16, Math.min(34, b.D.R * 0.9)) }); } } catch (e) {}
+  try { if (city && city.gas) PLACES.push({ n: 'Tankstelle Stadtmitte', x: city.gas.cx, z: city.gas.cz, r: 18 }); } catch (e) {}
+  try { PLACES.push({ n: 'Villa Aurelia', x: AUR.cx, z: AUR.cz, r: 30 }); } catch (e) {}
+  return PLACES;
+}
+function hubXZ() { const b = NBW.by.p235_logistik; return b ? nbPt(b, -4.5, 36) : [STREET.x, 300]; }
+function newContract(big) {
+  const L = places(); if (!L.length) return null; const d = pick(L), keys = ['teil', 'spiel', 'mod', 'pfl'], g = pick(keys), lv = level();
+  const qty = Math.max(4, Math.round(rint(6, 18) * (1 + lv * 0.06) / (g === 'mod' ? 2 : 1)));
+  const [hx, hz] = hubXZ(), dist = Math.hypot(d.x - hx, d.z - hz), f = rnd(1.25, 1.6) * (big ? 2.2 : 1);
+  return { id: 'c' + now().toString(36) + rint(10, 99), g, qty, to: d.n, x: d.x, z: d.z, r: d.r, dist: Math.round(dist), rew: Math.round(qty * GOODS[g].val * f + dist * 0.6), exp: now() + (big ? 5 : rint(8, 12)) * 60000, big: !!big };
+}
+function stepContracts(t) {
+  const s = S(); s.con = s.con.filter(c => c.exp > t && !c.done);
+  while (s.con.length < 4) { const c = newContract(false); if (!c) break; s.con.push(c); }
+}
+const toursMax = () => owns('logistik') ? TOURS[lvl('logistik') - 1] : 0;
+const tourBonus = () => owns('logistik') ? TOURB[lvl('logistik') - 1] : 0;
+function sendDriver(cid) {
+  const s = S(), c = s.con.find(x => x.id === cid); if (!c) return false;
+  if (!owns('logistik')) { toast('Dafür brauchst du das Logistikzentrum'); return false; }
+  const busy = s.runs.length, drivers = staffOf('fahrer').length;
+  if (busy >= Math.min(toursMax(), drivers)) { toast(drivers ? 'Alle Fahrer oder Touren sind unterwegs' : 'Stelle zuerst einen Fahrer ein'); return false; }
+  if (s.inv[c.g] < c.qty) { toast('Zu wenig ' + GOODS[c.g].n + ' im Lager (' + s.inv[c.g] + '/' + c.qty + ')'); return false; }
+  s.inv[c.g] -= c.qty; const dur = Math.round(45 + c.dist / 9);
+  s.runs.push({ c, t0: now(), dur: dur * 1000, who: pick(staffOf('fahrer')).name }); s.con.splice(s.con.indexOf(c), 1); addHeat(1); save();
+  toast('Tour nach ' + c.to + ' gestartet (' + fmtTime(dur) + ')'); return true;
+}
+function stepRuns(t) {
+  const s = S();
+  for (const r of s.runs.slice()) { if (t - r.t0 < r.dur) continue; s.runs.splice(s.runs.indexOf(r), 1);
+    const v = earn(r.c.rew * (1 + tourBonus()) * sellBonus() * sellF(), 'Lieferung ' + r.c.to); stat('del'); addXP(v / 25); toast(r.who + ' hat geliefert: +' + fmtEuro(v)); }
+}
+// selbst fahren: Ware laden, Ziel mit Navi, Zeitlimit; unterwegs moeglich: Polizeikontrolle
+function startMission(cid) {
+  const s = S(), c = s.con.find(x => x.id === cid); if (!c) return false;
+  if (!owns('logistik')) { toast('Dafür brauchst du das Logistikzentrum'); return false; }
+  if (s.mission) { toast('Du hast schon eine Lieferung geladen'); return false; }
+  const [hx, hz] = hubXZ();
+  if (onFoot || Math.hypot(st.x - hx, st.z - hz) > 70) { toast('Fahr mit einem Fahrzeug zum Logistikzentrum, um die Ware zu laden'); return false; }
+  if (s.inv[c.g] < c.qty) { toast('Zu wenig ' + GOODS[c.g].n + ' im Lager (' + s.inv[c.g] + '/' + c.qty + ')'); return false; }
+  s.inv[c.g] -= c.qty; s.con.splice(s.con.indexOf(c), 1);
+  const lim = Math.round(70 + c.dist / 11);
+  s.mission = { c, t: lim, lim, ctl: Math.random() < 0.3 + S().heat / 200 ? { at: rnd(0.25, 0.6) * lim, ph: 0 } : null };
+  setWaypoint(c.x, c.z); save(); toast('Ware geladen! Liefere nach ' + c.to + ' (' + fmtTime(lim) + ')'); closeUI(); return true;
+}
+function stepMission(dt) {
+  const s = S(), M = s.mission; if (!M) return;
+  M.t -= dt;
+  const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z, d = Math.hypot(px - M.c.x, pz - M.c.z);
+  const C = M.ctl;
+  if (C && C.ph === 0 && M.lim - M.t > C.at && d > 60) { C.ph = 1; C.t = 12; C.hold = 0; banner('POLIZEIKONTROLLE', 'Halte an (unter 5 km/h) und warte 3 Sekunden', 12, 'cop'); try { playSiren && playSiren(); } catch (e) {} }
+  if (C && C.ph === 1) { C.t -= dt; const slow = !onFoot && Math.abs(st.vLong) < 1.4; C.hold = slow ? C.hold + dt : 0;
+    if (C.hold >= 3) { C.ph = 2; addHeat(-5); stat('ctlOk'); addXP(40); banner('KONTROLLE BESTANDEN', 'Papiere in Ordnung – gute Fahrt', 3, 'ok'); logEv('Polizeikontrolle bei der Lieferung bestanden', true); }
+    else if (C.t <= 0) { C.ph = 3; addHeat(12); stat('ctlFail'); WANTED.heat = Math.max(WANTED.heat, 0) + 1.2; WANTED.lostT = 0; banner('KONTROLLE IGNORIERT', 'Die Polizei sucht dich (Fahndung ★)', 4, 'bad'); logEv('Polizeikontrolle ignoriert – Fahndung', false); } }
+  if (d < M.c.r && (onFoot || Math.abs(st.vLong) < 3)) {
+    s.mission = null; setWaypoint(null);
+    const v = earn(M.c.rew * 1.5 * (1 + tourBonus()) * sellBonus() * sellF() + Math.max(0, M.t) * 2, 'Selbst geliefert: ' + M.c.to);
+    stat('del'); stat('self'); addXP(v / 15); banner('LIEFERUNG ABGESCHLOSSEN', '+' + fmtEuro(v) + ' aufs Firmenkonto', 4, 'ok'); try { playCash(); } catch (e) {} save(); return;
+  }
+  if (M.t <= 0) { s.mission = null; setWaypoint(null); s.inv[M.c.g] += M.c.qty; stat('late'); banner('ZU SPÄT', 'Der Kunde hat abgesagt – Ware zurück im Lager', 4, 'bad'); logEv('Lieferung nach ' + M.c.to + ' zu spät', false); save(); }
+}
+// ---- Mitarbeiter ----
+function newApplicant() { const roles = Object.keys(ROLES), role = pick(roles), sk = rint(1, 5);
+  return { id: 'p' + now().toString(36) + rint(100, 999), name: pick(FIRST) + ' ' + pick(LAST), role, sk, wage: 35 + sk * 12 + rint(0, 8) }; }
+function stepPool(t) { const s = S(); if (t > s.poolT || s.pool.length < 3) { s.pool = Array.from({ length: 6 }, newApplicant); s.poolT = t + 10 * 60000; } }
+function hire(pid) { const s = S(), p = s.pool.find(x => x.id === pid); if (!p) return false;
+  if (!owns(ROLES[p.role].b)) { toast('Dafür brauchst du zuerst: ' + B[ROLES[p.role].b].name); return false; }
+  if (s.staff.length >= staffMax()) { toast('Mehr Mitarbeiter gehen nur mit größerer Verwaltung (HQ)'); return false; }
+  s.pool.splice(s.pool.indexOf(p), 1); p.since = now(); s.staff.push(p); stat('hired'); save(); toast(p.name + ' arbeitet jetzt für dich'); return true; }
+function fire(pid) { const s = S(), p = s.staff.find(x => x.id === pid); if (!p) return false; s.staff.splice(s.staff.indexOf(p), 1); save(); toast(p.name + ' wurde entlassen'); return true; }
+const wageSum = () => S().staff.reduce((a, p) => a + p.wage, 0);
+function stepWages(t) { const s = S(); const SH = 5 * 60000; let n = Math.floor((t - s.wageT) / SH); if (n <= 0) return; n = Math.min(n, 24); s.wageT += n * SH;
+  if (s.wageT < t - SH) s.wageT = t; const w = wageSum() * n; if (!w) return;
+  if (s.cash >= w) { s.cash -= w; logFin(-w, 'Löhne (' + n + ' Schicht' + (n > 1 ? 'en' : '') + ')'); stat('wage', w); if (s.unpaid) { s.unpaid = false; toast('Löhne bezahlt – alle arbeiten wieder voll'); } }
+  else { if (!s.unpaid) { s.unpaid = true; toast('Firmenkonto leer: Löhne offen, Produktion nur halb so schnell'); logEv('Löhne konnten nicht bezahlt werden', false); } } }
+// ---- Kaufen / Verbessern ----
+function buy(id) {
+  if (id === 'villa') { toast('Die Villa Aurelia kaufst du direkt an ihrer Haustür'); return false; }
+  const D = B[id], s = S(); if (owns(id)) return false;
+  if (funds() < D.price) { toast('Zu wenig Geld: ' + fmtEuro(D.price)); return false; }
+  pay(D.price, 'Kauf ' + D.name); s.own[id] = { lvl: 1, since: now() }; s.disc[id] = true; logFin(0, 'Kauf ' + D.name + ' (' + fmtEuro(D.price) + ' von deinem Geld)'); stat('bought'); stat('invest', D.price);
+  addXP(500); logEv(D.name + ' gekauft', true); try { playCash(); } catch (e) {} save(); try { writeSave(true); } catch (e) {} refreshSigns(); toast(D.name + ' gehört jetzt dir!'); return true;
+}
+function upgrade(id) { const U = UPG[id], L = lvl(id); if (!owns(id) || L >= 5) return false; const c = U.cost[L - 1];
+  if (!spend(c, U.n + ' Stufe ' + (L + 1))) return false; if (id === 'villa') S().villa = L + 1; else S().own[id].lvl = L + 1; stat('invest', c); addXP(c / 100); save(); toast((B[id] ? B[id].name : 'Luxusvilla') + ': Stufe ' + (L + 1)); return true; }
+P235.api = { buy, upgrade, startOrder, buyRaw, sellWholesale, sendDriver, startMission, hire, fire, level, addXP, S };
+// ---- Ereignisse (abstrakt): Kontrollen, Pruefungen, Marktlage ----
+// Ein Ereignis zur Zeit. Zeitlich begrenzt; Folgen fuer das Imperium (Strafen, Pause, Aufmerksamkeit, Fahndung).
+const EVENTS = {
+  kontrolle: { n: 'Polizeikontrolle im APEX PARK', need: () => ownedList().some(k => k !== 'villa'), w: () => 2 + heatLvl() * 1.5, sec: 120,
+    txt: 'Beamte prüfen Papiere und Frachtbriefe. Leg die Unterlagen an einem Terminal deiner Firma vor.', act: 'UNTERLAGEN VORLEGEN', at: 'any' },
+  pruefung: { n: 'Steuerprüfung', need: () => owns('hq'), w: () => 1 + heatLvl() * 0.6, sec: 150,
+    txt: 'Das Finanzamt will die Bücher sehen. Gib sie in der Zentrale (HQ) heraus.', act: 'BÜCHER VORLEGEN', at: 'hq' },
+  engpass: { n: 'Lieferengpass', need: () => owns('lager') || owns('halle'), w: () => 1.2, sec: 240, info: true,
+    txt: 'Rohstoffe sind knapp: 4 Minuten lang 60 % teurer.', on: () => { S().mods.raw = { f: 1.6, until: now() + 240000 }; } },
+  messe: { n: 'Messe-Woche', need: () => owns('logistik') || owns('lager'), w: () => 1.2, sec: 300, info: true,
+    txt: 'Große Nachfrage: 5 Minuten lang +15 % auf alle Verkäufe und Lieferungen.', on: () => { S().mods.sell = { f: 1.15, until: now() + 300000 }; } },
+  gross: { n: 'Großauftrag', need: () => owns('logistik'), w: () => 1.4, sec: 300, info: true,
+    txt: 'Ein Großkunde zahlt das Doppelte. Der Auftrag steht 5 Minuten im Logistikzentrum.', on: () => { const c = newContract(true); if (c) S().con.unshift(c); } },
+  stoerung: { n: 'Maschinenstörung', need: () => owns('halle') && S().orders.length > 0, w: () => 1, sec: 90,
+    txt: 'Linie A steht. Repariere sie in der Produktionshalle (800 €) – mit Maschinenführer kostenlos.', act: 'MASCHINE REPARIEREN', at: 'halle' },
+  schwund: { n: 'Inventur-Differenz', need: () => owns('lager') && used() > 40, w: () => staffOf('lagerist').length ? 0.3 : 1, sec: 6, info: true,
+    txt: 'Bei der Inventur fehlt Ware. Lageristen verhindern das meistens.', on: () => { const s = S(); let lost = 0; for (const k of ['mod', 'teil', 'spiel', 'pfl']) { const n = Math.floor(s.inv[k] * rnd(0.04, 0.09)); s.inv[k] -= n; lost += n; } logEv('Inventur: ' + lost + ' Teile fehlen', false); } },
+};
+P235.EVENTS = EVENTS;
+function stepEvents(dt) {
+  const s = S(); if (!ownedList().some(k => k !== 'villa')) return;
+  if (s.ev) { s.ev.t -= dt; if (s.ev.t <= 0) evEnd(false); return; }
+  s.evT -= dt; if (s.evT > 0) return;
+  s.evT = rnd(240, 420) - heatLvl() * 20;
+  const close = Math.hypot((onFoot ? W.x : st.x) - 456, (onFoot ? W.z : st.z) - 360) < 700;   // Kontrollen nur, wenn man in der Naehe ist (sonst unfair)
+  const L = Object.keys(EVENTS).filter(k => { try { return (EVENTS[k].info || close) && EVENTS[k].need(); } catch (e) { return false; } }); if (!L.length) return;
+  let sum = 0; const w = L.map(k => (sum += Math.max(0, EVENTS[k].w()), sum)); const r = Math.random() * sum, k = L[w.findIndex(x => x >= r)];
+  evStart(k);
+}
+function evStart(k) {
+  const E = EVENTS[k], s = S(); if (!E) return;
+  s.ev = { k, t: E.sec, info: !!E.info };
+  try { if (E.on) E.on(); } catch (e) { LOG(e); }
+  banner(E.n.toUpperCase(), E.txt, E.info ? 6 : 8, E.info ? 'info' : 'cop'); logEv(E.n, E.info ? undefined : null);
+  if (E.info) s.ev = null; save();
+}
+function evEnd(ok) {
+  const s = S(), ev = s.ev; if (!ev) return; const E = EVENTS[ev.k]; s.ev = null;
+  const fineK = Math.max(0.4, 1 - 0.1 * staffOf('verwaltung').length);
+  if (ok) { stat('evOk'); addXP(60); addHeat(ev.k === 'kontrolle' ? -15 : -8); banner('ERLEDIGT', E.n + ' ohne Folgen', 3, 'ok'); logEv(E.n + ': erledigt', true); }
+  else {
+    stat('evFail');
+    if (ev.k === 'kontrolle') { const f = Math.round(Math.max(500, s.cash * 0.05) * fineK); s.cash -= f; stat('fine', f); logFin(-f, 'Bußgeld Kontrolle'); S().mods.pause = { until: now() + 120000 }; addHeat(-5);
+      if (heatLvl() >= 4) { WANTED.heat = Math.max(WANTED.heat, 0) + 1.2; WANTED.lostT = 0; }
+      banner('KONTROLLE VERPASST', 'Bußgeld ' + fmtEuro(f) + ', Produktion 2 Minuten gestoppt', 5, 'bad'); }
+    else if (ev.k === 'pruefung') { const f = Math.round(Math.max(800, s.cash * 0.08) * fineK); s.cash -= f; stat('fine', f); logFin(-f, 'Steuer-Nachzahlung'); banner('PRÜFUNG VERPASST', 'Nachzahlung ' + fmtEuro(f), 5, 'bad'); }
+    else if (ev.k === 'stoerung') { const o = s.orders[0]; if (o) o.dur += 60000; banner('STÖRUNG', 'Linie A lief eine Minute länger', 4, 'bad'); }
+    logEv(E.n + ': verpasst', false);
+  }
+  save();
+}
+// Terminal-Aktion fuer das laufende Ereignis
+function evActionHere(id) { const ev = S().ev; if (!ev) return ''; const E = EVENTS[ev.k]; if (!E.act) return ''; if (E.at === 'any' || E.at === id) return E.act; return ''; }
+function evDo(id) { const s = S(), ev = s.ev; if (!ev) return false; const E = EVENTS[ev.k];
+  if (ev.k === 'stoerung') { if (!staffOf('maschinist').length && !spend(800, 'Reparatur Linie A')) return true; }
+  evEnd(true); return true; }
+// ---- 3D: Strasse, Schilder, Tueren, Bildschirme, Gewaechszelt ----
+const tex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; t.userData = t.userData || {}; t.userData.c = c; return t; };
+function buildStreet(group) {
+  const G = new THREE.Group(); G.name = 'p235Street'; group.add(G); P235.G = G;
+  // Asphalt mit Markierung (Mittellinie gestrichelt, Randlinien), UV laengs in Metern
+  const T = tex(256, 512, (g, w, h) => { g.fillStyle = '#2b2d30'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9000; i++) { const v = 30 + Math.random() * 40; g.fillStyle = 'rgba(' + v + ',' + v + ',' + (v + 3) + ',0.5)'; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    g.fillStyle = '#d8d6cf'; g.fillRect(10, 0, 6, h); g.fillRect(w - 16, 0, 6, h); g.fillStyle = '#e8e4d8'; g.fillRect(w / 2 - 3, 0, 6, h * 0.45); });
+  T.wrapS = THREE.ClampToEdgeWrapping; T.wrapT = THREE.RepeatWrapping;
+  const Z0 = STREET.z0 + 0.8, pos = [], uv = [], idx = [], W2 = STREET.w / 2, n = Math.ceil((STREET.z1 - Z0) / 2);
+  for (let i = 0; i <= n; i++) { const z = Z0 + (STREET.z1 - Z0) * i / n;
+    for (const s of [-1, 1]) { const x = STREET.x + s * W2; pos.push(x, terrH(x, z) + 0.06, z); uv.push(s < 0 ? 0 : 1, (z - STREET.z0) / 12); }
+    if (i < n) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: T, roughness: 0.86, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  m.receiveShadow = true; G.add(m);
+  // Vorplaetze aus Beton zwischen Strasse und Gebaeuden (beide Seiten, ganze Laenge)
+  const CT = tex(256, 256, (c, w, h) => { c.fillStyle = '#8d8b86'; c.fillRect(0, 0, w, h); for (let i = 0; i < 5000; i++) { const v = 120 + Math.random() * 30; c.fillStyle = 'rgba(' + v + ',' + v + ',' + (v - 4) + ',0.35)'; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+    c.strokeStyle = 'rgba(60,60,58,0.55)'; c.lineWidth = 2; c.strokeRect(1, 1, w - 2, h - 2); });
+  CT.wrapS = CT.wrapT = THREE.RepeatWrapping;
+  const cm = new THREE.MeshStandardMaterial({ map: CT, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  for (const sd of [-1, 1]) { const x0 = STREET.x + sd * W2, x1 = STREET.x + sd * (W2 + 9), len = SITE.z1 - 4 - (SITE.z0 + 6);
+    const pg = new THREE.PlaneGeometry(9, len).rotateX(-Math.PI / 2), uvA = pg.attributes.uv; for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * 9 / 4, uvA.getY(i) * len / 4);
+    const pm2 = new THREE.Mesh(pg, cm); pm2.position.set((x0 + x1) / 2, SITE.Y + 0.008, SITE.z0 + 6 + len / 2); pm2.receiveShadow = true; G.add(pm2); }
+  // Einfahrts-Pylon "APEX PARK"
+  const pyl = tex(256, 1024, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#16171a'); gr.addColorStop(1, '#0b0b0d'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#d9b25f'; c.fillRect(0, 0, w, 14); c.fillRect(0, h - 14, w, 14);
+    c.save(); c.translate(w / 2, h / 2); c.rotate(-Math.PI / 2); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#f3ead6'; c.font = '800 118px Arial'; c.fillText('APEX PARK', 0, -22);
+    c.fillStyle = '#d9b25f'; c.font = '600 40px Arial'; c.fillText('INDUSTRIE · GEWERBE', 0, 62); c.restore(); });
+  const pm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.4, 0.5), [new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: 0x111214 }), new THREE.MeshStandardMaterial({ color: 0x111214 }),
+    new THREE.MeshStandardMaterial({ map: pyl, emissive: 0xffffff, emissiveMap: pyl, emissiveIntensity: 0.35, roughness: 0.5 }), new THREE.MeshStandardMaterial({ map: pyl, emissive: 0xffffff, emissiveMap: pyl, emissiveIntensity: 0.35, roughness: 0.5 })]);
+  pm.position.set(STREET.x + W2 + 2.6, terrH(STREET.x + W2 + 2.6, 262) + 3.2, 262); pm.rotation.y = Math.PI / 2 + 0.35; pm.castShadow = true; G.add(pm); P235.pylon = pm;
+  // Schilder "ZU VERKAUFEN" / "IN DEINEM BESITZ" vor jedem Gebaeude
+  for (const id in B) { const D = B[id];
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256; const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
+    const sg = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.25, roughness: 0.55, side: THREE.DoubleSide });
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), mat); board.position.y = 2.2; sg.add(board);
+    const postM = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.6 });
+    for (const sx of [-1.05, 1.05]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.8, 0.09), postM); p.position.set(sx, 1.4, -0.02); sg.add(p); }
+    // Platz: am Eingang, 3 m Richtung Strasse, quer zur Strasse lesbar
+    const fx = Math.sin(D.yaw), fz = Math.cos(D.yaw), sx = D.x + (D.door[0] * Math.cos(D.yaw) + D.door[1] * Math.sin(D.yaw)), sz = D.z + (-D.door[0] * Math.sin(D.yaw) + D.door[1] * Math.cos(D.yaw));
+    const ox = sx + fx * 2.2 + Math.cos(D.yaw) * 2.4, oz = sz + fz * 2.2 - Math.sin(D.yaw) * 2.4;
+    sg.position.set(ox, SITE.Y + 0.05, oz); sg.rotation.y = D.yaw; G.add(sg);
+    P235.b[id] = Object.assign(P235.b[id] || {}, { sign: { g: sg, c, t, mat } });
+  }
+  refreshSigns();
+}
+function refreshSigns() {
+  for (const id in B) { const e = P235.b[id]; if (!e || !e.sign) continue; const { c, t } = e.sign, g = c.getContext('2d'), o = owns(id), w = c.width, h = c.height;
+    g.fillStyle = o ? '#0d0d0f' : '#f2efe6'; g.fillRect(0, 0, w, h); g.fillStyle = '#d9b25f'; g.fillRect(0, 0, w, 16); g.fillRect(0, h - 10, w, 10);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = o ? '#d9b25f' : '#b2261e'; g.font = '800 54px Arial'; g.fillText(o ? 'IN DEINEM BESITZ' : 'ZU VERKAUFEN', w / 2, 74);
+    g.fillStyle = o ? '#f3ead6' : '#17181b'; g.font = '700 40px Arial'; g.fillText(B[id].name.toUpperCase(), w / 2, 140);
+    g.font = '600 34px Arial'; g.fillStyle = o ? '#9c927c' : '#3a3b3f'; g.fillText(o ? 'Stufe ' + lvl(id) + ' · APEX IMPERIUM' : fmtEuro(B[id].price) + ' · am Eingang kaufen', w / 2, 196);
+    t.needsUpdate = true; }
+}
+// Modelle fertig geladen (nbPrep): Tueren, Bildschirme, Animation, Gewaechszelt
+function onModel(b) {
+  const id = b.D.p235, D = B[id], e = P235.b[id] = Object.assign(P235.b[id] || {}, { nb: b, doors: {} });
+  const box = new THREE.Box3();
+  for (const dz of D.doors) { const L = []; b.root.traverse(o => { if (o.name && o.name.indexOf('P235D_' + dz.id + '_') === 0) L.push(o); });
+    const parts = L.map(o => { box.setFromObject(o); const inv = new THREE.Matrix4().copy(b.H.matrixWorld).invert(), bb = box.clone().applyMatrix4(inv);
+      return { o, p0: o.position.clone(), y0: bb.min.y, h: bb.max.y - bb.min.y, cx: (bb.min.x + bb.max.x) / 2 }; });
+    e.doors[dz.id] = { z: dz, parts, open: 0, want: 0 }; }
+  e.screens = []; b.root.traverse(o => { if (o.isMesh && /^UI_Anchor_.*_Screen$/.test(o.name)) e.screens.push(o); });
+  if (e.screens.length) setupScreens(e);
+  if (id === 'halle') { e.clip = b.act.ApexHorizon_ProductionCycle || Object.values(b.act)[0] || null; loadGrow(b); }
+  P235.n[id] = { doors: Object.keys(e.doors).length, parts: Object.values(e.doors).reduce((a, d) => a + d.parts.length, 0), screens: e.screens.length };
+}
+{ const _p = nbPrep; nbPrep = function (b, g) { _p(b, g); try { if (b.D && b.D.p235) onModel(b); } catch (e) { LOG(e); } }; }
+// Gewaechszelt (animierte Growbox, lila LED) im hinteren rechten Bereich der Halle, nur in der Naehe sichtbar
+function loadGrow(b) {
+  const el = document.getElementById('p235growData'); if (!el) return;
+  fetch(el.dataset.src).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+    .then(t => new THREE.GLTFLoader().parse(b64bytes(t.trim()).buffer, '', g => { try {
+      const e = P235.b.halle, G = new THREE.Group(); G.name = 'p235Grow';
+      const spots = [[17.6, -1.2, -Math.PI / 2], [17.6, 1.4, -Math.PI / 2]];
+      const src = g.scene; src.traverse(o => { if (o.isMesh) { o.material = cheapMat(o.material); o.castShadow = false; o.receiveShadow = true; } });
+      spots.forEach(([x, z, r], i) => { const s = i === 0 ? src : THREE.SkeletonUtils.clone(src); s.position.set(x, 0.02, z); s.rotation.y = r; G.add(s);
+        const mx = new THREE.AnimationMixer(s); for (const c of g.animations) { const a = mx.clipAction(c); a.play(); a.time = i * 7; } (e.growMx = e.growMx || []).push(mx); });
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 4.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x8a4dff, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.position.set(16.6, 0.05, 0.1); G.add(glow);
+      b.root.add(G); e.grow = G; P235.n.grow = g.animations.length;
+    } catch (er) { LOG(er); } }, er => LOG(er))).catch(er => LOG(er));
+}
+// Bildschirme im Logistikzentrum: Live-Daten (Karte, Fuhrpark, Auftraege, Ressourcen, Personal)
+function setupScreens(e) {
+  e.scr = e.screens.map(o => { const name = o.name.replace(/^UI_Anchor_|_Screen$/g, ''), t = tex(512, 288, () => {});
+    o.material = new THREE.MeshBasicMaterial({ map: t, toneMapped: false }); o.geometry.computeBoundingBox();
+    // UV der Flaeche auf 0..1 bringen (Projektion auf die zwei laengsten Achsen)
+    const bb = o.geometry.boundingBox, sz = new THREE.Vector3(); bb.getSize(sz); const ax = [0, 1, 2].sort((a, b) => sz.getComponent(b) - sz.getComponent(a)), P = o.geometry.attributes.position, U = [];
+    const ua = ax[0] === 1 ? ax[1] : ax[0], va = ax[0] === 1 ? 1 : ax[1];
+    for (let i = 0; i < P.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(P, i); U.push((v.getComponent(ua) - bb.min.getComponent(ua)) / (sz.getComponent(ua) || 1), (v.getComponent(va) - bb.min.getComponent(va)) / (sz.getComponent(va) || 1)); }
+    o.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    return { o, name, t }; });
+  e.scrT = 0;
+}
+function drawScreens(e) {
+  const s = S();
+  for (const q of e.scr) { const c = q.t.userData.c, g = c.getContext('2d'), w = c.width, h = c.height;
+    g.fillStyle = '#07121a'; g.fillRect(0, 0, w, h); g.fillStyle = '#0f2a3a'; g.fillRect(0, 0, w, 44); g.fillStyle = '#4fd1ff'; g.font = '700 26px Arial'; g.textBaseline = 'middle'; g.textAlign = 'left';
+    const title = { EmpireMap: 'IMPERIUM', Fleet: 'FUHRPARK', Missions: 'TOUREN', Orders: 'AUFTRÄGE', Resources: 'LAGER', Staff: 'PERSONAL' }[q.name] || q.name;
+    g.fillText('APEX · ' + title, 14, 23); g.fillStyle = '#cfe9f5'; g.font = '500 22px Arial';
+    const L = [];
+    if (q.name === 'EmpireMap') { L.push('Level ' + level() + ' · ' + ownedList().length + '/6 Gebäude', 'Firmenkonto ' + fmtEuro(s.cash), 'Aufmerksamkeit ' + '★'.repeat(heatLvl()) + '☆'.repeat(5 - heatLvl())); }
+    else if (q.name === 'Fleet') { L.push('Touren ' + s.runs.length + '/' + Math.min(toursMax(), staffOf('fahrer').length), ...s.runs.slice(0, 3).map(r => r.who + ' → ' + r.c.to)); }
+    else if (q.name === 'Missions') { L.push(s.mission ? 'Selbst: → ' + s.mission.c.to : 'Keine eigene Tour', ...s.runs.slice(0, 3).map(r => fmtTime((r.dur - (now() - r.t0)) / 1000) + ' · ' + r.c.to)); }
+    else if (q.name === 'Orders') { L.push(...s.con.slice(0, 4).map(c => c.qty + ' ' + GOODS[c.g].n.split('-')[0] + ' → ' + c.to.slice(0, 18))); }
+    else if (q.name === 'Resources') { L.push('Belegt ' + used() + '/' + cap(), 'Rohstoffe ' + s.inv.roh, 'Waren ' + (s.inv.mod + s.inv.teil + s.inv.spiel + s.inv.pfl), 'Wert ' + fmtEuro(stockValue())); }
+    else if (q.name === 'Staff') { L.push('Mitarbeiter ' + s.staff.length + '/' + staffMax(), ...Object.keys(ROLES).map(r => ROLES[r].n + ': ' + staffOf(r).length).slice(0, 4)); }
+    L.slice(0, 5).forEach((l, i) => g.fillText(l, 14, 74 + i * 42)); q.t.needsUpdate = true; }
+}
+// Tueren: Besitzer -> automatisch auf, wenn man (zu Fuss oder im Auto) davor steht
+function stepDoors(dt) {
+  const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z;
+  for (const id in B) { const e = P235.b[id]; if (!e || !e.nb || !e.doors) continue; const b = e.nb, own = owns(id);
+    if (Math.abs(px - b.x) > 90 || Math.abs(pz - b.z) > 90) continue;
+    const [lx, lz] = nbLoc(b, px, pz);
+    for (const k in e.doors) { const d = e.doors[k], r = d.z.r, cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2;
+      d.want = own && Math.hypot(lx - cx, lz - cz) < (onFoot ? 5.5 : 9) ? 1 : 0;
+      if (d.open !== d.want) { d.open += Math.sign(d.want - d.open) * Math.min(Math.abs(d.want - d.open), dt * 1.1);
+        const t = d.open * d.open * (3 - 2 * d.open);
+        for (const p of d.parts) { if (d.z.t === 'roll') p.o.position.y = p.p0.y + t * Math.max(0, 4.25 - p.y0);
+          else if (d.z.t === 'slide') { const dir = d.z.split === undefined ? 1 : (p.cx < d.z.split ? -1 : 1); p.o.position.x = p.p0.x + t * (d.z.dx || 1.2) * dir * (d.z.split === undefined ? 1 : Math.sign(d.z.dx || 1)); } } } } }
+}
+// Kollision: abgeschlossene/geschlossene Oeffnungen sperren (Fuss, Auto, Kamera)
+function locked(V, lx, lz, ya) {
+  const id = V.b.D.p235, e = P235.b[id], own = owns(id), D = B[id];
+  for (const dz of D.doors) { const r = dz.r; if (lx < r[0] - 0.1 || lx > r[2] + 0.1 || lz < r[1] - 0.1 || lz > r[3] + 0.1 || ya > 4.2) continue;
+    if (!own) return true; if (dz.t !== 'none') { const d = e && e.doors && e.doors[dz.id]; if (!d || d.open < 0.8) return true; } }
+  return false;
+}
+{ const _o = vxOcc; vxOcc = function (V, lx, lz, ya, yb) { if (_o(V, lx, lz, ya, yb)) return true; return !!(V.b && V.b.D && V.b.D.p235 && locked(V, lx, lz, ya)); }; }
+// ---- Oberflaeche: Imperium-Menue (9 Reiter), Kauf-Bestaetigung, Meldungs-Banner ----
+const ICO = {   // schlichte Linien-Symbole (24er Raster)
+  hq: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/><path d="M8 10h2M14 10h2M8 13h2M14 13h2"/>',
+  lager: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 16h10"/>',
+  halle: '<path d="M3 21V11l5 3V11l5 3V11l5 3V5h3v16z"/><path d="M7 18h2M12 18h2"/>',
+  logistik: '<path d="M2 16V7h11v9"/><path d="M13 10h4l4 4v2h-8"/><circle cx="6.5" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/>',
+  garage: '<path d="M3 21V9l9-5 9 5v12"/><path d="M6 21v-7h12v7"/><path d="M8 18h1M15 18h1"/><path d="M7 14l1.5-2.5h7L17 14"/>',
+  villa: '<path d="M3 21V10l9-6 9 6v11"/><path d="M10 21v-5h4v5"/><path d="M6 12h2M16 12h2"/><path d="M12 4v-1"/>',
+  uebersicht: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  gebaeude: '<path d="M3 21h18"/><path d="M5 21V7l6-3v17"/><path d="M11 21V9l8 3v9"/><path d="M8 9v.01M8 13v.01M8 17v.01M15 14v.01M15 18v.01"/>',
+  finanzen: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+  fahrzeuge: '<path d="M5 17h14v-4l-2-5H7l-2 5z"/><circle cx="8" cy="17" r="2"/><circle cx="16" cy="17" r="2"/>',
+  mitarbeiter: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.2c2.8.2 5 2.6 5 5.8"/>',
+  auftraege: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v3h6V3"/><path d="M8.5 12l2 2 4.5-4.5M8.5 17h7"/>',
+  verbesserungen: '<path d="M12 3l3 6 6 1-4.5 4 1 6.5L12 17l-5.5 3.5 1-6.5L3 10l6-1z"/>',
+  statistiken: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/>',
+  roh: '<path d="M4 9l8-5 8 5-8 5z"/><path d="M4 9v7l8 5 8-5V9"/>',
+  mod: '<rect x="6" y="6" width="12" height="12" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  teil: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  spiel: '<rect x="3" y="8" width="18" height="10" rx="5"/><path d="M8 11v4M6 13h4"/><circle cx="16" cy="12" r=".8"/><circle cx="18" cy="14" r=".8"/>',
+  pfl: '<path d="M12 21v-9"/><path d="M12 12c0-4 3-7 8-7 0 5-3 8-8 7z"/><path d="M12 14c0-3-2.5-6-7-6 0 4 2.5 6.5 7 6z"/><path d="M8 21h8"/>',
+  cop: '<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const svg = (k, s) => '<svg viewBox="0 0 24 24" width="' + (s || 22) + '" height="' + (s || 22) + '" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (ICO[k] || '') + '</svg>';
+const TABS = [['uebersicht', 'Übersicht'], ['gebaeude', 'Gebäude'], ['finanzen', 'Finanzen'], ['lager', 'Lager'], ['fahrzeuge', 'Fahrzeuge'], ['mitarbeiter', 'Mitarbeiter'], ['auftraege', 'Aufträge'], ['verbesserungen', 'Verbesserungen'], ['statistiken', 'Statistiken']];
+const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const eur = (n) => fmtEuro(Math.round(n));
+const VILLA = { name: 'Luxusvilla', short: 'Villa', desc: 'Deine Villa Aurelia am Hang: Wohnsitz, Büro, Tiefgarage und Keller. Zeigt den Fortschritt deines Imperiums.', price: AUR_PRICE };
+const bdef = (id) => id === 'villa' ? VILLA : B[id];
+// Stil: dunkel, Gold wie das AH-Logo, grosse Knoepfe, weiche Animationen
+{ const st = document.createElement('style'); st.textContent = `
+#p235ui{position:fixed;inset:0;z-index:60;display:none;background:rgba(4,5,7,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-family:var(--font-display,Bahnschrift,'Segoe UI',Arial,sans-serif);color:#ece6d8}
+#p235ui.on{display:flex;animation:p235f .22s ease-out}
+@keyframes p235f{from{opacity:0}to{opacity:1}}@keyframes p235u{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#p235ui .pn{margin:auto;width:min(1180px,96vw);height:min(760px,92vh);display:flex;background:linear-gradient(180deg,#111215,#0a0a0c);border:1px solid #2a2620;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden;animation:p235u .28s ease-out}
+#p235ui nav{width:232px;flex:none;background:#0c0c0e;border-right:1px solid #221f1a;display:flex;flex-direction:column;padding:16px 10px;gap:4px;overflow-y:auto}
+#p235ui .brand{display:flex;align-items:center;gap:10px;padding:4px 10px 16px;border-bottom:1px solid #221f1a;margin-bottom:8px}
+#p235ui .brand b{font-size:21px;letter-spacing:3px;color:#d9b25f}#p235ui .brand small{display:block;font-size:11px;letter-spacing:2px;color:#8b836f}
+#p235ui nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:10px;color:#b9b2a2;font-size:15px;transition:background .15s,color .15s}
+#p235ui nav button:hover{background:#17171a;color:#fff}#p235ui nav button.sel{background:linear-gradient(90deg,rgba(217,178,95,.18),rgba(217,178,95,.02));color:#f3e3bd;box-shadow:inset 3px 0 0 #d9b25f}
+#p235ui main{flex:1;display:flex;flex-direction:column;min-width:0}
+#p235ui header{display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid #221f1a}
+#p235ui header h2{margin:0;font-size:22px;font-weight:700;letter-spacing:1px;flex:1}
+#p235ui .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#17171a;border:1px solid #2a2620;font-size:13px;color:#d8cfb8;white-space:nowrap}
+#p235ui .x{all:unset;cursor:pointer;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;background:#17171a;color:#ddd}#p235ui .x:hover{background:#25221c}
+#p235ui .bd{flex:1;overflow-y:auto;padding:20px 22px 28px;-webkit-overflow-scrolling:touch}
+#p235ui .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+#p235ui .card{background:linear-gradient(180deg,#16171a,#111214);border:1px solid #25221d;border-radius:14px;padding:16px;animation:p235u .25s ease-out both;position:relative}
+#p235ui .card.own{border-color:rgba(217,178,95,.45)}#p235ui .card h3{margin:0 0 4px;font-size:17px;display:flex;align-items:center;gap:9px}
+#p235ui .card h3 .ic{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:#1e1c18;color:#d9b25f;flex:none}
+#p235ui .card p{margin:6px 0;color:#a39b89;font-size:13.5px;line-height:1.45}
+:is(#p235ui,#p235cf) .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}:is(#p235ui,#p235cf) .sp{flex:1}
+#p235ui .k{font-size:12px;color:#8b836f;letter-spacing:1px;text-transform:uppercase}#p235ui .v{font-size:24px;font-weight:700;color:#f5ecd6}
+:is(#p235ui,#p235cf) .bt{all:unset;cursor:pointer;min-height:44px;padding:0 16px;border-radius:11px;background:#d9b25f;color:#141109;font-weight:700;font-size:14px;letter-spacing:.5px;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:filter .15s,transform .1s;box-sizing:border-box}
+:is(#p235ui,#p235cf) .bt:hover{filter:brightness(1.1)}:is(#p235ui,#p235cf) .bt:active{transform:scale(.97)}:is(#p235ui,#p235cf) .bt.g{background:#202024;color:#e8e1cf;border:1px solid #333}
+:is(#p235ui,#p235cf) .bt.r{background:#3a1715;color:#ffb4a8;border:1px solid #5b2520}:is(#p235ui,#p235cf) .bt[disabled]{opacity:.38;pointer-events:none}
+#p235ui .tag{font-size:11px;font-weight:700;letter-spacing:1px;padding:4px 8px;border-radius:6px;background:#26231d;color:#c9bfa6}
+#p235ui .tag.own{background:rgba(217,178,95,.18);color:#f0d48f}#p235ui .tag.sale{background:rgba(178,38,30,.2);color:#ff9d92}#p235ui .tag.ok{background:rgba(70,180,110,.18);color:#8fe6ad}
+#p235ui .bar{height:8px;border-radius:99px;background:#232227;overflow:hidden;margin:8px 0}#p235ui .bar i{display:block;height:100%;background:linear-gradient(90deg,#b98d3a,#f0d48f);border-radius:99px;transition:width .4s}
+#p235ui .lst{display:flex;flex-direction:column;gap:8px}#p235ui .li{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;background:#141417;border:1px solid #222}
+#p235ui .li .ic{color:#d9b25f}#p235ui .mu{color:#8b836f;font-size:12.5px}#p235ui .pos{color:#8fe6ad}#p235ui .neg{color:#ff9d92}
+#p235ui h4{margin:22px 0 10px;font-size:13px;letter-spacing:2px;color:#8b836f;text-transform:uppercase;font-weight:600}
+#p235ui .stars{color:#d9b25f;letter-spacing:2px}
+#p235ui .ev{border-color:#7a2a22;background:linear-gradient(180deg,#22100e,#140b0a)}
+#p235cf{position:fixed;inset:0;z-index:62;display:none;place-items:center;background:rgba(0,0,0,.55)}#p235cf.on{display:grid;animation:p235f .18s}
+#p235cf .bx{width:min(440px,92vw);background:#121215;border:1px solid rgba(217,178,95,.5);border-radius:16px;padding:22px;color:#ece6d8;font-family:var(--font-display,Bahnschrift,Arial);animation:p235u .22s}
+#p235cf h3{margin:0 0 8px;font-size:20px}#p235cf p{color:#b3ab98;line-height:1.5;margin:0 0 18px}
+#p235bn{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 148px);transform:translate(-50%,-20px);z-index:58;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
+ min-width:300px;max-width:min(560px,92vw);background:rgba(10,10,12,.92);border:1px solid #333;border-left:4px solid #d9b25f;border-radius:12px;padding:12px 16px;font-family:var(--font-display,Bahnschrift,Arial);color:#eee;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+#p235bn.on{opacity:1;transform:translate(-50%,0)}#p235bn b{display:block;font-size:16px;letter-spacing:1.5px}#p235bn span{display:block;font-size:13.5px;color:#c9c2b3;margin-top:3px}
+#p235bn.cop{border-left-color:#3d7cff}#p235bn.bad{border-left-color:#e0483a}#p235bn.ok{border-left-color:#46c27a}#p235bn.info{border-left-color:#d9b25f}
+#p235bn i{display:block;height:3px;background:currentColor;opacity:.5;margin-top:9px;border-radius:2px;transform-origin:left}
+#p235btn{top:calc(env(safe-area-inset-top,0px) + 216px);right:calc(env(safe-area-inset-right,0px) + 16px);width:76px;height:40px;font-size:11px;letter-spacing:.5px;display:none;color:#f0d48f}
+body.incity #p235btn{display:grid}
+@media (max-width:760px),(max-height:500px){#p235ui .pn{flex-direction:column;width:100vw;height:100%;border-radius:0}#p235ui nav{width:auto;flex-direction:row;padding:8px;border-right:0;border-bottom:1px solid #221f1a;overflow-x:auto}
+ #p235ui .brand{display:none}#p235ui nav button{flex:none;padding:0 12px;font-size:14px}#p235ui nav button span{display:none}#p235ui nav button.sel span{display:inline}#p235ui header{padding:12px 14px}#p235ui .bd{padding:14px}#p235ui .grid{grid-template-columns:1fr}}
+`; document.head.appendChild(st); }
+const UI = document.createElement('div'); UI.id = 'p235ui';
+UI.innerHTML = '<div class="pn"><nav><div class="brand">' + '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#d9b25f" stroke-width="1.6"><path d="M3 20L12 4l9 16"/><path d="M7 14h10"/></svg><div><b>IMPERIUM</b><small>APEX HORIZON</small></div></div>' +
+  TABS.map(([k, n]) => '<button data-tab="' + k + '">' + svg(k) + '<span>' + n + '</span></button>').join('') + '</nav><main><header><h2></h2><span class="chip" data-c="cash"></span><span class="chip" data-c="lv"></span><button class="x" data-act="close" aria-label="Schließen">' + svg('close') + '</button></header><div class="bd"></div></main></div>';
+document.body.appendChild(UI);
+const CF = document.createElement('div'); CF.id = 'p235cf'; CF.innerHTML = '<div class="bx"><h3></h3><p></p><div class="row"><button class="bt g" data-cf="0">ABBRECHEN</button><span class="sp"></span><button class="bt" data-cf="1">BESTÄTIGEN</button></div></div>'; document.body.appendChild(CF);
+const BN = document.createElement('div'); BN.id = 'p235bn'; BN.innerHTML = '<b></b><span></span><i></i>'; document.body.appendChild(BN);
+let bnT = 0, bnDur = 0;
+function banner(title, txt, sec, kind) {
+  BN.className = 'on ' + (kind || 'info'); BN.querySelector('b').textContent = title; BN.querySelector('span').textContent = txt || '';
+  bnDur = bnT = sec || 4; BN.querySelector('i').style.transform = 'scaleX(1)';
+}
+function stepBanner(dt) { if (bnT <= 0) return; bnT -= dt; const ev = S() && S().ev; let k = Math.max(0, bnT / bnDur);
+  if (ev && !ev.info && BN.classList.contains('cop')) { k = Math.max(0, ev.t / EVENTS[ev.k].sec); if (ev.t > 0) bnT = Math.max(bnT, 0.5); }
+  BN.querySelector('i').style.transform = 'scaleX(' + k.toFixed(3) + ')'; if (bnT <= 0) BN.className = ''; }
+let cfFn = null;
+function confirmBox(title, txt, ok, fn) { CF.querySelector('h3').textContent = title; CF.querySelector('p').textContent = txt; CF.querySelector('[data-cf="1"]').textContent = ok || 'BESTÄTIGEN'; cfFn = fn; CF.classList.add('on'); }
+CF.addEventListener('click', (e) => { const b = e.target.closest('[data-cf]'); if (!b && e.target !== CF) return; CF.classList.remove('on'); const f = cfFn; cfFn = null; if (b && b.dataset.cf === '1' && f) { try { f(); } catch (er) { LOG(er); } render(); } });
+// HUD-Knopf
+const HB = document.createElement('button'); HB.className = 'btn'; HB.id = 'p235btn'; HB.type = 'button'; HB.textContent = 'IMPERIUM'; HB.setAttribute('aria-label', 'Imperium-Menü (Taste I)');
+document.body.appendChild(HB); HB.addEventListener('click', (e) => { e.preventDefault(); openUI(!P235.ui.open); });
+function openUI(on, tab) {
+  if (on && !S()) return; if (tab) P235.ui.tab = tab;
+  P235.ui.open = !!on; UI.classList.toggle('on', !!on);
+  if (on) { try { for (const k in touch) if (typeof touch[k] === 'number') touch[k] = 0; } catch (e) {} render(true); }
+  else CF.classList.remove('on');
+}
+function closeUI() { if (P235.ui.open) openUI(false); }
+UI.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab],[data-act]'); if (!t) { if (e.target === UI) openUI(false); return; }
+  if (t.dataset.tab) { P235.ui.tab = t.dataset.tab; render(true); return; }
+  try { act(t.dataset.act, t.dataset.a, t.dataset.b); } catch (er) { LOG(er); }
+  render();
+});
+addEventListener('keydown', (e) => {
+  const k = (e.key || '').toLowerCase(), tg = e.target; if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA')) return;
+  if (CF.classList.contains('on')) { if (k === 'escape') { CF.classList.remove('on'); cfFn = null; } else if (k === 'enter') CF.querySelector('[data-cf="1"]').click(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (P235.ui.open) { if (k === 'escape' || k === 'i') openUI(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (k === 'i' && !e.repeat && mapId === 'city' && isRunning() && !(window.__p231Open && window.__p231Open())) { openUI(true); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+{ const _r = isRunning; isRunning = function () { return _r() && !P235.ui.open && !CF.classList.contains('on'); }; }
+// ---- Aktionen aus dem Menue ----
+const near = (x, z, r) => Math.hypot((onFoot ? W.x : st.x) - x, (onFoot ? W.z : st.z) - z) < r;
+const wp = (lx, lz, D) => [D.x + lx * Math.cos(D.yaw) + lz * Math.sin(D.yaw), D.z - lx * Math.sin(D.yaw) + lz * Math.cos(D.yaw)];
+function askBuy(id) {
+  const D = B[id]; if (owns(id)) return;
+  confirmBox(D.name + ' kaufen?', 'Preis ' + eur(D.price) + ' (dein Geld: ' + eur(funds()) + '). Das Gebäude gehört dir dauerhaft und wird gespeichert.', 'KAUFEN · ' + eur(D.price), () => { if (buy(id)) { banner(D.name.toUpperCase() + ' GEKAUFT', 'Willkommen in deinem Imperium – Menü mit Taste I oder IMPERIUM', 5, 'ok'); } });
+}
+function act(a, x, y) {
+  const s = S();
+  switch (a) {
+    case 'close': openUI(false); break;
+    case 'nav': { if (x === 'villa') { setWaypoint(AUR.cx, AUR.cz); toast('Navi: Villa Aurelia'); break; } const D = B[x], p = wp(D.door[0], D.door[1] + 6, D); setWaypoint(p[0], p[1]); toast('Navi: ' + D.name); openUI(false); break; }
+    case 'buy': if (!s.disc[x] && !near(B[x].x, B[x].z, 140)) { toast('Besichtige das Gebäude zuerst im APEX PARK (Navi setzen)'); break; } askBuy(x); break;
+    case 'upg': { const U = UPG[x], L = lvl(x); confirmBox(bdef(x).name + ': Stufe ' + (L + 1), U.what[L] + ' · Kosten ' + eur(U.cost[L]), 'VERBESSERN', () => upgrade(x)); break; }
+    case 'dep': { const n = Math.min(+x, Math.floor(funds())); if (n <= 0) { toast('Kein Geld zum Einzahlen'); break; } pay(n, 'Einzahlung Firmenkonto'); s.cash += n; logFin(0, 'Einzahlung ' + eur(n)); save(); toast(eur(n) + ' aufs Firmenkonto'); break; }
+    case 'wd': { const n = Math.min(+x, Math.floor(s.cash)); if (n <= 0) { toast('Firmenkonto ist leer'); break; } s.cash -= n; addMoney(n, 'Auszahlung Imperium'); logFin(0, 'Auszahlung ' + eur(n)); save(); toast(eur(n) + ' ausgezahlt'); break; }
+    case 'raw': buyRaw(+x); break;
+    case 'sell': sellWholesale(x, y === 'all' ? 1e9 : +y); break;
+    case 'prod': startOrder(x, +y); break;
+    case 'drv': sendDriver(x); break;
+    case 'self': startMission(x); break;
+    case 'abort': if (s.mission) { s.inv[s.mission.c.g] += s.mission.c.qty; s.mission = null; setWaypoint(null); save(); toast('Lieferung abgebrochen – Ware zurück im Lager'); } break;
+    case 'hire': hire(x); break;
+    case 'fire': { const p = s.staff.find(q => q.id === x); if (p) confirmBox(p.name + ' entlassen?', ROLES[p.role].n + ' · ' + eur(p.wage) + ' pro Schicht', 'ENTLASSEN', () => fire(x)); break; }
+    case 'car': garageTake(x); break;
+    case 'tune': if (garageNear()) { openUI(false); openTune(curCar); } else toast('Tunen geht in deiner Fahrzeuggarage'); break;
+    case 'svc': garageService(true); break;
+    case 'ev': if (s.ev && evActionHere(x)) evDo(x); break;
+  }
+}
+// ---- Inhalte ----
+const pct = (a, b) => Math.max(0, Math.min(100, b ? a / b * 100 : 0)).toFixed(1);
+const stars = (n) => '<span class="stars">' + '★'.repeat(n) + '<span style="opacity:.25">' + '★'.repeat(5 - n) + '</span></span>';
+const ago = (t) => { const m = Math.round((now() - t) / 60000); return m < 1 ? 'gerade' : m < 60 ? 'vor ' + m + ' min' : 'vor ' + Math.round(m / 60) + ' h'; };
+const btn = (txt, a, x, y, cls, dis) => '<button class="bt ' + (cls || '') + '" data-act="' + a + '"' + (x !== undefined ? ' data-a="' + esc(x) + '"' : '') + (y !== undefined ? ' data-b="' + esc(y) + '"' : '') + (dis ? ' disabled' : '') + '>' + txt + '</button>';
+const statusTag = (id) => owns(id) ? '<span class="tag own">IN BESITZ · STUFE ' + lvl(id) + '</span>' : '<span class="tag sale">ZU VERKAUFEN</span>';
+function evCard() { const s = S(), ev = s.ev; if (!ev) return ''; const E = EVENTS[ev.k];
+  return '<div class="card ev"><h3><span class="ic" style="color:#7fa6ff">' + svg('cop') + '</span>' + esc(E.n) + '</h3><p>' + esc(E.txt) + '</p><div class="bar"><i style="width:' + pct(ev.t, E.sec) + '%;background:#7fa6ff"></i></div><div class="mu">Noch ' + fmtTime(ev.t) + ' · ' + esc(E.act || '') + ' am Terminal' + (E.at === 'any' ? ' eines deiner Gebäude' : ' im ' + B[E.at].name) + '</div></div>'; }
+const T = {
+  uebersicht() { const s = S(), P = levelProg(), own = ownedList();
+    let h = '<div class="grid">' + evCard() +
+      '<div class="card own"><div class="k">Imperium-Level</div><div class="v">' + P.L + '</div><div class="bar"><i style="width:' + pct(P.x, P.need) + '%"></i></div><div class="mu">' + Math.round(P.x) + ' / ' + P.need + ' Erfahrung · Einnahmen +' + 2 * (P.L - 1) + ' %</div></div>' +
+      '<div class="card"><div class="k">Firmenkonto</div><div class="v">' + eur(s.cash) + '</div><div class="mu">Dein Geld: ' + eur(funds()) + ' · Löhne ' + eur(wageSum()) + ' je 5 min' + (s.unpaid ? ' · <span class="neg">offen!</span>' : '') + '</div></div>' +
+      '<div class="card"><div class="k">Behörden-Aufmerksamkeit</div><div class="v" style="font-size:20px;margin:4px 0">' + stars(heatLvl()) + '</div><div class="mu">Steigt mit Produktion und Lieferungen. Viel Aufmerksamkeit = mehr Kontrollen.</div></div>' +
+      '<div class="card"><div class="k">Gebäude</div><div class="v">' + own.length + ' / 6</div><div class="row" style="margin-top:8px">' + ORDER.map(id => '<span class="ic" title="' + bdef(id).name + '" style="color:' + (owns(id) ? '#d9b25f' : '#4a463e') + '">' + svg(id, 26) + '</span>').join('') + '</div></div>' +
+      '<div class="card"><div class="k">Läuft gerade</div><div class="mu" style="line-height:1.9">Produktion: ' + s.orders.length + ' Auftrag/Aufträge' + (paused() ? ' <span class="neg">(gestoppt)</span>' : '') + '<br>Touren unterwegs: ' + s.runs.length + '<br>Eigene Lieferung: ' + (s.mission ? esc(s.mission.c.to) + ' · ' + fmtTime(s.mission.t) : '–') + '<br>Lager: ' + used() + ' / ' + cap() + '</div></div></div>';
+    if (!own.length) h += '<div class="card" style="margin-top:14px"><h3><span class="ic">' + svg('gebaeude') + '</span>So startest du</h3><p>Fahr zum <b>APEX PARK</b> am Kasernenweg (zwischen Flughafen und Ostlandstraße). Dort stehen sechs Firmengebäude zum Verkauf. Kauf eins am Eingang oder hier im Reiter „Gebäude“. Tipp: Mit Lager und Produktionshalle verdienst du am schnellsten.</p>' + btn('NAVI ZUM APEX PARK', 'nav', 'hq') + '</div>';
+    h += '<h4>Ereignisse</h4><div class="lst">' + (s.log.length ? s.log.slice(0, 8).map(l => '<div class="li"><span class="' + (l.ok ? 'pos' : l.ok === false ? 'neg' : 'mu') + '">●</span><span class="sp">' + esc(l.txt) + '</span><span class="mu">' + ago(l.t) + '</span></div>').join('') : '<div class="mu">Noch nichts passiert.</div>') + '</div>';
+    return h; },
+  gebaeude() { const s = S();
+    return '<div class="grid">' + ORDER.map((id, i) => { const D = bdef(id), o = owns(id);
+      const fn = { hq: 'Zentrale Verwaltung · Mitarbeiter-Limit · Übersicht', lager: 'Lagerkapazität · Rohstoffe & Waren · Lagerwert', halle: 'Fertigung · Aufträge · Maschinen', logistik: 'Lieferaufträge · Fahrer · eigene Touren', garage: 'Fahrzeuge abholen · Tuning · Service', villa: 'Wohnsitz · Büro · Garage · Einrichtung' }[id];
+      return '<div class="card' + (o ? ' own' : '') + '" style="animation-delay:' + i * 40 + 'ms"><h3><span class="ic">' + svg(id) + '</span>' + D.name + '</h3>' + statusTag(id) + '<p>' + D.desc + '</p><div class="mu" style="margin-bottom:10px">' + fn + '</div>' +
+        '<div class="row"><div><div class="k">Preis</div><b>' + eur(D.price) + '</b></div><span class="sp"></span>' +
+        (o ? btn('NAVI', 'nav', id, undefined, 'g') : (id === 'villa' ? btn('NAVI', 'nav', id, undefined, 'g') : btn('NAVI', 'nav', id, undefined, 'g') + btn(s.disc[id] ? 'KAUFEN' : 'BESICHTIGEN', s.disc[id] ? 'buy' : 'nav', id))) + '</div></div>'; }).join('') + '</div>' +
+      '<p class="mu" style="margin-top:14px">Gebäude kaufst du am Eingang (Knopf KAUFEN) oder hier, sobald du sie besichtigt hast. Die Luxusvilla ist die Villa Aurelia – sie kaufst du an ihrer Haustür.</p>'; },
+  finanzen() { const s = S(), st = s.st;
+    return '<div class="grid"><div class="card own"><div class="k">Firmenkonto</div><div class="v">' + eur(s.cash) + '</div><div class="row" style="margin-top:10px">' + btn('+10.000', 'dep', 10000, undefined, 'g') + btn('+50.000', 'dep', 50000, undefined, 'g') + btn('AUSZAHLEN 10.000', 'wd', 10000, undefined, 'g') + btn('ALLES AUSZAHLEN', 'wd', 1e12, undefined, 'g') + '</div><div class="mu" style="margin-top:8px">Einnahmen landen auf dem Firmenkonto. Ausgaben zahlt zuerst das Firmenkonto, der Rest kommt von deinem Geld.</div></div>' +
+      '<div class="card"><div class="k">Einnahmen gesamt</div><div class="v pos">' + eur(st.rev || 0) + '</div><div class="k" style="margin-top:10px">Ausgaben gesamt</div><div class="v neg" style="font-size:20px">' + eur(st.exp || 0) + '</div></div>' +
+      '<div class="card"><div class="k">Laufende Kosten</div><div class="mu" style="line-height:1.9">Löhne: ' + eur(wageSum()) + ' je Schicht (5 min)<br>Investiert in Gebäude: ' + eur(st.invest || 0) + '<br>Strafen/Bußgelder: ' + eur(st.fine || 0) + '<br>Lagerwert: ' + eur(stockValue()) + '</div></div></div>' +
+      '<h4>Buchungen</h4><div class="lst">' + (s.fin.length ? s.fin.slice(0, 25).map(f => '<div class="li"><span class="sp">' + esc(f.w) + '</span><span class="mu">' + ago(f.t) + '</span><b class="' + (f.a > 0 ? 'pos' : f.a < 0 ? 'neg' : 'mu') + '">' + (f.a ? (f.a > 0 ? '+' : '') + eur(f.a) : '') + '</b></div>').join('') : '<div class="mu">Noch keine Buchungen.</div>') + '</div>'; },
+  lager() { const s = S(), c = cap(), u = used();
+    let h = '<div class="grid"><div class="card' + (owns('lager') ? ' own' : '') + '"><h3><span class="ic">' + svg('lager') + '</span>Hauptlager</h3>' + statusTag('lager') + '<div class="bar" style="margin-top:12px"><i style="width:' + pct(u, c) + '%"></i></div><div class="row"><span class="mu">Belegt ' + u + ' / ' + c + ' Plätze</span><span class="sp"></span><span class="mu">Lagerwert <b style="color:#f0d48f">' + eur(stockValue()) + '</b></span></div>' +
+      (owns('lager') ? '' : '<p>Ohne Hauptlager hast du nur 60 Plätze im Hof.</p>') + '</div>' +
+      '<div class="card"><h3><span class="ic">' + svg('roh') + '</span>Rohstoffe einkaufen</h3><p>Grundmaterial für die Produktion. Preis gerade: <b>' + eur(rawPrice()) + '</b> je Einheit' + (rawPrice() > GOODS.roh.val ? ' <span class="neg">(Engpass)</span>' : '') + '.</p><div class="row">' + btn('+20 · ' + eur(20 * rawPrice()), 'raw', 20) + btn('+100 · ' + eur(100 * rawPrice()), 'raw', 100, undefined, 'g') + '</div></div></div><h4>Bestand</h4><div class="lst">';
+    for (const k in GOODS) { const G = GOODS[k], n = s.inv[k];
+      h += '<div class="li"><span class="ic">' + svg(G.ico) + '</span><span class="sp"><b>' + G.n + '</b><br><span class="mu">' + n + ' Stück · je ' + eur(G.val) + ' · zusammen ' + eur(n * G.val) + '</span></span>' + (k === 'roh' ? '' : btn('10 VERKAUFEN', 'sell', k, 10, 'g', n <= 0) + btn('ALLE', 'sell', k, 'all', 'g', n <= 0)) + '</div>'; }
+    return h + '</div><p class="mu" style="margin-top:12px">Großhandel zahlt 80 % des Warenwerts. Lieferaufträge (Reiter Aufträge) bringen deutlich mehr.</p>'; },
+  fahrzeuge() { const own = owns('garage'), L = lvl('garage'), slots = own ? GSLOT[L - 1] : 0, cars = GARAGE.own.filter(id => CAR_INFO[id]), mech = staffOf('mechaniker').length, gn = garageNear();
+    let h = '<div class="grid"><div class="card' + (own ? ' own' : '') + '"><h3><span class="ic">' + svg('garage') + '</span>Fahrzeuggarage</h3>' + statusTag('garage') +
+      '<p>' + (own ? 'Stellplätze: ' + Math.min(cars.length, slots) + ' / ' + slots + '. Hol ein Auto, und es steht vor der Werkstatt bereit.' : 'Kauf die Fahrzeuggarage im APEX PARK, um deine Autos dort abzustellen und abzuholen.') + '</p>' +
+      (own ? '<div class="row">' + btn('TUNEN (AKTUELLES AUTO)', 'tune', undefined, undefined, 'g', !gn || onFoot) + btn('SERVICE', 'svc', undefined, undefined, 'g', !gn || onFoot || !(mech && L >= 2)) + '</div><div class="mu" style="margin-top:8px">' + (mech ? mech + ' Mechaniker · ' : 'Kein Mechaniker · ') + (L >= 2 ? 'Gratis-Reparatur' : 'Reparatur ab Stufe 2') + (L >= 3 ? ' · Gratis-Tanken' : '') + (gn ? '' : ' · Tunen/Service direkt in der Garage') + '</div>' : '') + '</div></div><h4>Deine Fahrzeuge (' + cars.length + ')</h4><div class="lst">';
+    cars.forEach((id, i) => { const inG = own && i < slots;
+      h += '<div class="li"><span class="ic">' + svg('fahrzeuge') + '</span><span class="sp"><b>' + esc(CAR_INFO[id].name || id) + '</b>' + (id === curCar ? ' <span class="tag ok">FÄHRST DU</span>' : '') + '<br><span class="mu">' + (id === curCar ? 'Dein aktuelles Fahrzeug' : inG ? 'Steht in deiner Garage' : own ? 'Kein Stellplatz frei (Garage verbessern)' : 'Beim Autohaus') + '</span></span>' + (own ? (id === curCar ? '' : btn('ABHOLEN', 'car', id, undefined, '', !inG)) : '') + '</div>'; });
+    return h + '</div>'; },
+  mitarbeiter() { const s = S();
+    let h = '<div class="grid"><div class="card own"><div class="k">Belegschaft</div><div class="v">' + s.staff.length + ' / ' + staffMax() + '</div><div class="mu">Mehr Plätze mit höherer HQ-Stufe' + (owns('hq') ? '' : ' (ohne HQ: 4)') + ' · Löhne ' + eur(wageSum()) + ' je Schicht</div></div>' +
+      '<div class="card"><div class="k">Wirkung</div><div class="mu" style="line-height:1.7">' + Object.keys(ROLES).map(r => '<b>' + ROLES[r].n + '</b> (' + B[ROLES[r].b].short + '): ' + ROLES[r].eff).join('<br>') + '</div></div></div><h4>Dein Team</h4><div class="lst">';
+    h += s.staff.length ? s.staff.map(p => '<div class="li"><span class="ic">' + svg('mitarbeiter') + '</span><span class="sp"><b>' + esc(p.name) + '</b> · ' + ROLES[p.role].n + '<br><span class="mu">Können ' + '★'.repeat(p.sk) + ' · ' + eur(p.wage) + ' je Schicht</span></span>' + btn('ENTLASSEN', 'fire', p.id, undefined, 'r') + '</div>').join('') : '<div class="mu">Noch niemand eingestellt.</div>';
+    h += '</div><h4>Bewerbungen</h4><div class="lst">' + s.pool.map(p => { const ok = owns(ROLES[p.role].b);
+      return '<div class="li"><span class="ic">' + svg('mitarbeiter') + '</span><span class="sp"><b>' + esc(p.name) + '</b> · ' + ROLES[p.role].n + '<br><span class="mu">Können ' + '★'.repeat(p.sk) + ' · ' + eur(p.wage) + ' je Schicht' + (ok ? '' : ' · braucht ' + B[ROLES[p.role].b].name) + '</span></span>' + btn('EINSTELLEN', 'hire', p.id, undefined, '', !ok || s.staff.length >= staffMax()) + '</div>'; }).join('') + '</div><p class="mu">Neue Bewerbungen kommen alle 10 Minuten.</p>';
+    return h; },
+  auftraege() { const s = S(), oh = owns('halle'), ol = owns('logistik');
+    let h = '<h4 style="margin-top:0">Produktion · Linien ' + s.orders.length + ' / ' + (oh ? LINES[lvl('halle') - 1] : 0) + ' · Tempo ' + Math.round(prodSpeed() * 100) + ' %' + (paused() ? ' · <span class="neg">gestoppt</span>' : '') + '</h4>';
+    if (!oh) h += '<div class="card"><p>Kauf die Produktionshalle, um aus Rohstoffen Waren herzustellen.</p></div>';
+    else { h += '<div class="lst">' + s.orders.map(o => { const k = Math.min(1, (now() - o.t0) / o.dur); return '<div class="li"><span class="ic">' + svg(GOODS[o.p].ico) + '</span><span class="sp"><b>' + o.out + ' ' + GOODS[o.p].n + '</b><div class="bar"><i style="width:' + (k * 100).toFixed(1) + '%"></i></div><span class="mu">' + (o.full ? 'wartet auf Lagerplatz' : 'noch ' + fmtTime((o.dur - (now() - o.t0)) / 1000)) + '</span></span></div>'; }).join('') + '</div>';
+      h += '<div class="grid" style="margin-top:12px">' + Object.keys(PRODUCTS).map(k => { const P = PRODUCTS[k], G = GOODS[k], ok = linesFree() > 0 && !paused();
+        return '<div class="card"><h3><span class="ic">' + svg(G.ico) + '</span>' + G.n + '</h3><p>' + P.txt + '. ' + P.inp + ' Rohstoffe → ' + P.out + ' Stück in ' + fmtTime(P.sec / prodSpeed()) + '.</p><div class="row">' + btn('1 CHARGE', 'prod', k, 1, '', !ok || s.inv.roh < P.inp) + btn('3 CHARGEN', 'prod', k, 3, 'g', !ok || s.inv.roh < P.inp * 3) + '</div></div>'; }).join('') + '</div><p class="mu">Rohstoffe im Lager: ' + s.inv.roh + '</p>'; }
+    h += '<h4>Lieferaufträge' + (ol ? ' · Touren ' + s.runs.length + ' / ' + Math.min(toursMax(), staffOf('fahrer').length) + ' (Fahrer ' + staffOf('fahrer').length + ')' : '') + '</h4>';
+    if (!ol) h += '<div class="card"><p>Kauf das Logistikzentrum, um Lieferaufträge anzunehmen.</p></div>';
+    else {
+      if (s.mission) { const M = s.mission; h += '<div class="card own"><h3><span class="ic">' + svg('logistik') + '</span>Deine Lieferung → ' + esc(M.c.to) + '</h3><p>' + M.c.qty + ' ' + GOODS[M.c.g].n + ' · Belohnung ca. ' + eur(M.c.rew * 1.5) + ' · Navi ist gesetzt.</p><div class="bar"><i style="width:' + pct(M.t, M.lim) + '%"></i></div><div class="row"><span class="mu">Noch ' + fmtTime(M.t) + '</span><span class="sp"></span>' + btn('ABBRECHEN', 'abort', undefined, undefined, 'r') + '</div></div>'; }
+      h += '<div class="lst">' + s.runs.map(r => '<div class="li"><span class="ic">' + svg('logistik') + '</span><span class="sp"><b>' + esc(r.who) + ' → ' + esc(r.c.to) + '</b><div class="bar"><i style="width:' + pct(now() - r.t0, r.dur) + '%"></i></div><span class="mu">' + r.c.qty + ' ' + GOODS[r.c.g].n + ' · noch ' + fmtTime((r.dur - (now() - r.t0)) / 1000) + '</span></span></div>').join('') + '</div>';
+      const hub = hubXZ(), atHub = !onFoot && Math.hypot(st.x - hub[0], st.z - hub[1]) < 70;
+      h += '<div class="grid" style="margin-top:12px">' + s.con.map(c => { const have = s.inv[c.g] >= c.qty;
+        return '<div class="card' + (c.big ? ' own' : '') + '"><h3><span class="ic">' + svg(GOODS[c.g].ico) + '</span>' + esc(c.to) + '</h3>' + (c.big ? '<span class="tag own">GROSSAUFTRAG</span>' : '') + '<p>' + c.qty + ' ' + GOODS[c.g].n + ' (im Lager: <b class="' + (have ? 'pos' : 'neg') + '">' + s.inv[c.g] + '</b>) · ' + (c.dist / 1000).toFixed(1).replace('.', ',') + ' km · läuft ab in ' + fmtTime((c.exp - now()) / 1000) + '</p><div class="row"><b style="color:#f0d48f">' + eur(c.rew) + '</b><span class="sp"></span>' +
+          btn('FAHRER', 'drv', c.id, undefined, 'g', !have) + btn('SELBST FAHREN', 'self', c.id, undefined, '', !have || !!s.mission) + '</div></div>'; }).join('') + '</div><p class="mu">Selbst fahren bringt 50 % mehr. Dafür musst du mit einem Fahrzeug am Logistikzentrum stehen' + (atHub ? ' – das tust du gerade.' : '.') + ' Unterwegs kann dich die Polizei kontrollieren: anhalten und warten.</p>'; }
+    return h; },
+  verbesserungen() { const own = ownedList();
+    if (!own.length) return '<div class="card"><p>Kauf zuerst ein Gebäude. Danach kannst du es hier Stufe für Stufe verbessern (bis Stufe 5).</p></div>';
+    return '<div class="grid">' + own.map((id, i) => { const U = UPG[id], L = lvl(id), D = bdef(id);
+      return '<div class="card own" style="animation-delay:' + i * 40 + 'ms"><h3><span class="ic">' + svg(id) + '</span>' + D.name + '</h3><div class="k">' + U.n + ' · Stufe ' + L + ' / 5</div><div class="bar"><i style="width:' + L * 20 + '%"></i></div><p>Jetzt: ' + U.what[L - 1] + (L < 5 ? '<br>Nächste Stufe: <b style="color:#f0d48f">' + U.what[L] + '</b>' : '<br><b>Maximal ausgebaut</b>') + '</p>' +
+        (L < 5 ? '<div class="row"><b>' + eur(U.cost[L - 1]) + '</b><span class="sp"></span>' + btn('VERBESSERN', 'upg', id, undefined, '', !canAfford(U.cost[L - 1])) + '</div>' : '') + '</div>'; }).join('') + '</div>'; },
+  statistiken() { const s = S(), st = s.st, P = levelProg(), days = Math.max(1, Math.round((now() - s.made) / 86400000));
+    const R = [['Imperium-Level', P.L], ['Erfahrung gesamt', Math.round(s.xp)], ['Gebäude gekauft', st.bought || 0], ['Hergestellte Waren', st.prod || 0], ['Produktionsaufträge', st.orders || 0], ['Lieferungen', st.del || 0], ['davon selbst gefahren', st.self || 0], ['Zu spät', st.late || 0],
+      ['Großhandel verkauft', st.sold || 0], ['Eingestellt', st.hired || 0], ['Kontrollen bestanden', (st.ctlOk || 0) + (st.evOk || 0)], ['Kontrollen verpasst', (st.ctlFail || 0) + (st.evFail || 0)], ['Einnahmen', eur(st.rev || 0)], ['Ausgaben', eur(st.exp || 0)], ['Gezahlte Löhne', eur(st.wage || 0)], ['Imperium seit', days + ' Tag' + (days > 1 ? 'en' : '')]];
+    return '<div class="grid">' + R.map((r, i) => '<div class="card" style="animation-delay:' + i * 20 + 'ms"><div class="k">' + r[0] + '</div><div class="v" style="font-size:22px">' + r[1] + '</div></div>').join('') + '</div>'; },
+};
+let lastTab = '';
+function render(full) {
+  if (!P235.ui.open) return; const s = S(); if (!s) return;
+  const tab = P235.ui.tab, bd = UI.querySelector('.bd');
+  UI.querySelectorAll('nav button').forEach(b => b.classList.toggle('sel', b.dataset.tab === tab));
+  UI.querySelector('header h2').textContent = (TABS.find(t => t[0] === tab) || [0, ''])[1];
+  UI.querySelector('[data-c="cash"]').textContent = 'Firmenkonto ' + eur(s.cash);
+  UI.querySelector('[data-c="lv"]').innerHTML = 'Level ' + level() + ' · ' + stars(heatLvl());
+  const y = bd.scrollTop; let h = ''; try { h = T[tab](); } catch (e) { LOG(e); h = '<p>Fehler: ' + esc(e.message) + '</p>'; }
+  bd.innerHTML = h; if (!full && tab === lastTab) { bd.scrollTop = y; bd.querySelectorAll('.card').forEach(c => c.style.animation = 'none'); } else bd.scrollTop = 0;
+  lastTab = tab;
+}
+P235.openUI = openUI; P235.render = render;
+// ---- Garage-Funktionen ----
+function garageNear() { if (!owns('garage')) return false; const D = B.garage, p = wp(0, 4, D); return near(p[0], p[1], 34); }
+function garageTake(id) {
+  if (!owns('garage')) return; if (!CAR_INFO[id] || !GARAGE.own.includes(id)) return;
+  if (!onFoot) { toast('Steig zuerst aus – das Auto wird vor die Garage gestellt'); return; }
+  for (const w of WRECKS.slice()) if (w.aband && w.aband.id === id) removeWreckEntry(w);
+  GARAGE.cur = id; saveGarage(); selectCar(id, CAR_INFO[id].col ? srgb(CAR_INFO[id].col) : undefined, true);
+  const D = B.garage, p = wp(-7.2, 19.5, D);
+  st.x = p[0]; st.z = p[1]; st.yaw = D.yaw; st.vLong = st.vLat = st.r = 0; st.gear = 1; st.reverse = false; st.steer = 0;
+  snapCamera = true; for (let i = 0; i < 4; i++) SKID.lift(i);
+  if (!near(p[0], p[1], 60)) setWaypoint(p[0], p[1]);
+  toast(CAR_INFO[id].name + ' steht vor deiner Fahrzeuggarage bereit'); openUI(false);
+}
+function garageService(manual) {
+  const L = lvl('garage'), mech = staffOf('mechaniker').length; if (onFoot || !garageNear()) return false;
+  if (!mech || L < 2) { if (manual) toast('Gratis-Service braucht einen Mechaniker und Garage Stufe 2'); return false; }
+  let did = '';
+  if (DMG.level > 0.01 || DMG.total) { repairCar(); did = 'repariert'; }
+  if (L >= 3 && st.fuel < TANK_L - 0.5) { st.fuel = TANK_L; st.fuelWarned = false; try { fuelSave(curCar); } catch (e) {} did += (did ? ' und ' : '') + 'vollgetankt'; }
+  if (did) { playClick && playClick(); toast('Mechaniker: Auto ' + did + ' (gratis)'); stat('svc'); } else if (manual) toast('Dein Auto ist in Ordnung');
+  return true;
+}
+const svcNeeded = () => !onFoot && (DMG.level > 0.01 || DMG.total || (lvl('garage') >= 3 && st.fuel < TANK_L - 0.5));
+// ---- Knopf-Aktionen an Ort und Stelle (Kaufen am Eingang, Terminals, Ware laden, Garage) ----
+const TERM_TAB = { hq: 'uebersicht', lager: 'lager', halle: 'auftraege', logistik: 'auftraege', garage: 'fahrzeuge' };
+function here() {
+  if (mapId !== 'city' || !S()) return null; const s = S();
+  const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z; if (!inSite(px, pz, 40)) return null;
+  for (const id in B) { const D = B[id];
+    if (onFoot) {
+      const dp = wp(D.door[0], D.door[1], D), dd = Math.hypot(px - dp[0], pz - dp[1]);
+      if (!owns(id) && dd < 3.4) return { t: 'KAUFEN · ' + eur(D.price), f: () => { s.disc[id] = true; askBuy(id); } };
+      const ea = owns(id) && evActionHere(id);
+      if (ea && dd < 4) return { t: ea, f: () => evDo(id) };
+      const tp = wp(D.term[0], D.term[1], D);
+      if (owns(id) && Math.hypot(px - tp[0], pz - tp[1]) < 2.2 && W.y < SITE.Y + 2.5) return ea ? { t: ea, f: () => evDo(id) } : { t: D.termT, f: () => openUI(true, TERM_TAB[id]) };
+    } else if (Math.abs(st.vLong) < 1.0) {
+      if (id === 'logistik' && owns(id) && !s.mission) { const h = hubXZ(); if (Math.hypot(px - h[0], pz - h[1]) < 16) return { t: 'WARE LADEN', f: () => openUI(true, 'auftraege') }; }
+      if (id === 'garage' && owns(id)) { const g = wp(-2, 19, D); if (Math.hypot(px - g[0], pz - g[1]) < 16) {
+        if (staffOf('mechaniker').length && lvl('garage') >= 2 && svcNeeded()) return { t: 'SERVICE · GRATIS', f: () => garageService(true) };
+        return { t: 'GARAGE', f: () => openUI(true, 'fahrzeuge') }; } }
+    }
+  }
+  return null;
+}
+{ const _l = nbLabel, _a = nbAction;
+  nbLabel = function () { const r = _l(); if (r) return r; try { const q = here(); return q ? q.t : ''; } catch (e) { LOG(e); return ''; } };
+  nbAction = function () { if (_a()) return true; try { const q = here(); if (q) { q.f(); return true; } } catch (e) { LOG(e); } return false; }; }
+// ---- Stadtaufbau: Strasse + Schilder ----
+{ const _s = nbSetup; nbSetup = function (group) { const r = _s.apply(this, arguments); try { buildStreet(group); } catch (e) { LOG(e); } return r; }; }
+// ---- Karte: Symbole fuer die Firmengebaeude ----
+{ const _m = msnDraw; msnDraw = function (g, px, r) { _m(g, px, r); try { if (mapId !== 'city' || !S()) return;
+    const L = { hq: 'HQ', lager: 'LA', halle: 'PR', logistik: 'LO', garage: 'GA' };
+    g.save(); g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const id in B) { const D = B[id], [a, b] = px(D.x, D.z), o = owns(id);
+      g.fillStyle = o ? '#d9b25f' : 'rgba(18,18,20,0.92)'; g.strokeStyle = o ? '#fff3cf' : '#e0483a'; g.lineWidth = Math.max(1.5, r * 0.18);
+      g.beginPath(); g.arc(a, b, r * 1.05, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = o ? '#141109' : '#f2e9d6'; g.font = '700 ' + Math.round(r * 0.8) + 'px Arial'; g.fillText(L[id], a, b + r * 0.04); }
+    g.restore(); } catch (e) { LOG(e); } }; }
+// ---- Takt ----
+let acc = 0, sig = '', saveT = 0;
+function second() {
+  const s = S(), t = now();
+  if (!P235.first) { P235.first = 1; s.wageT = Math.max(s.wageT, t - 2 * 300000); for (const o of s.orders) o.full = false; }
+  let ch = stepOrders(t); const r0 = s.runs.length; stepRuns(t); ch = ch || r0 !== s.runs.length;
+  if (owns('logistik')) stepContracts(t); stepPool(t); stepWages(t);
+  s.heat = Math.max(0, s.heat - 0.03); stepEvents(1);
+  const px = onFoot ? W.x : st.x, pz = onFoot ? W.z : st.z;
+  if (inSite(px, pz, 30) && !s.disc.park) { s.disc.park = true; ch = true; banner('APEX PARK', 'Industrie- und Gewerbegebiet · 6 Firmengebäude zu verkaufen · Taste I = Imperium', 6, 'info'); }
+  for (const id in B) if (!s.disc[id] && Math.hypot(px - B[id].x, pz - B[id].z) < B[id].R + 25) { s.disc[id] = true; ch = true; }
+  const e = P235.b.logistik; if (e && e.scr && Math.hypot(camera.position.x - e.nb.x, camera.position.z - e.nb.z) < 110 && (++e.scrT % 2 === 0)) drawScreens(e);
+  const sg = ORDER.map(id => owns(id) ? lvl(id) : 0).join(''); if (sg !== sig) { sig = sg; refreshSigns(); }
+  if (P235.ui.open) render();
+  saveT += 1; if (ch || saveT > 30) { saveT = 0; save(); }
+}
+function tick(dt) {
+  if (!S()) return; dt = Math.min(dt, 0.1);
+  stepDoors(dt); stepBanner(dt);
+  const s = S(); if (s.mission) stepMission(dt);
+  const h = P235.b.halle;
+  if (h && h.nb && h.clip) { const on = owns('halle') && s.orders.length > 0 && !paused(); if (on && !h.clip.isRunning()) h.clip.play(); h.clip.paused = !on; }
+  if (h && h.growMx && Math.hypot(camera.position.x - h.nb.x, camera.position.z - h.nb.z) < 120) for (const m of h.growMx) m.update(dt);
+  acc += dt; if (acc >= 1) { acc -= 1; second(); }
+}
+{ const _t = nbTick; nbTick = function (dt) { _t(dt); if (mapId !== 'city' || !city) return; try { tick(dt); } catch (e) { LOG(e); } }; }
+// ---- Debug ----
+Object.assign(P235, { here, tick, second, garageTake, garageService, evStart, evEnd, stepEvents, owns, lvl, cap, used, stockValue, level, closeUI, banner, refreshSigns });
+try { (window.__apexDebug = window.__apexDebug || {}).P235 = P235; } catch (e) {}
+P235.ready = true;
+})();

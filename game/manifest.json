@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.126",
- "built": "2026-12-17T10:00:04Z",
+ "version": "1.0.127",
+ "built": "2026-12-17T13:29:40Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16760840,
-   "sha256": "33a9ebf3ac13e2fb1a31a68be567ad95bf30850cdeca80388aee25b07c410a51"
+   "size": 16761159,
+   "sha256": "aaa9558f5684808e021f3a9c5570468ca0f7100daef9496efd52457d9694bb5f"
   },
   "apex-server.js": {
    "size": 25619,
@@ -454,6 +454,34 @@
   "p234-look.txt": {
    "size": 8307,
    "sha256": "c0cd09b5ca5ef021d344cd18398b17f76ed1f1a8fb28eed148528da3aa730401"
+  },
+  "p235-fahrzeuggarage.txt": {
+   "size": 2366872,
+   "sha256": "7a1b509fb42fdcca06d9552fe0a3901e35da75af377ad7d9ec336dfdf6c35ccc"
+  },
+  "p235-growbox.txt": {
+   "size": 398400,
+   "sha256": "358e40f2b0bdd78d8310e37033b2674ba9c41534a47907bb2e79ead5f985447a"
+  },
+  "p235-hauptlager.txt": {
+   "size": 2740604,
+   "sha256": "ceec5f460e4759c36f6fe52df0cc2609d1125b73164e74227797d9b629c689e3"
+  },
+  "p235-hauptquartier.txt": {
+   "size": 1658000,
+   "sha256": "f15bf14ebaa37f6c256d87e6b94f28efd83592b68cdb9517543d76fc3966719d"
+  },
+  "p235-imperium.txt": {
+   "size": 85977,
+   "sha256": "b2b2b52df9f716351d9d71b2fbd98fa7a31bbe328815c803ef7eb7dce1d48bf0"
+  },
+  "p235-logistikzentrum.txt": {
+   "size": 1361220,
+   "sha256": "1f5f0dd2d4ae3ba5deb765e07a8147c9f2ed1aff0c11184f9c52ad40d47b31ba"
+  },
+  "p235-produktionshalle.txt": {
+   "size": 1952184,
+   "sha256": "a815beaeaf868dba3a1df0a5ab64ca09ea0f936afa5f1ae233ac837af20ae114"
   },
   "parkhaus.txt": {
    "size": 1777640,
