@@ -1,11 +1,11 @@
 {
  "game": "apex-horizon",
- "version": "1.0.117",
- "built": "2026-12-17T02:30:33Z",
+ "version": "1.0.121",
+ "built": "2026-12-17T09:27:22Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16752275,
-   "sha256": "286a7a34eddec064f2a53b90f7a21662e58fc95c981ea8ee4676a8ac0eaedf8d"
+   "size": 16757584,
+   "sha256": "8185c72cac2bd3f4b25a90042e012257959a7f28d139a5756ae3b0f74022c227"
   },
   "apex-server.js": {
    "size": 25936,
@@ -54,6 +54,10 @@
   "fig-daniel.txt": {
    "size": 2993248,
    "sha256": "631d3c914da9aaa21d8dc49f12d480d0db26e522f6f9e88e29b10f76e91e71ff"
+  },
+  "fig-dirkes.txt": {
+   "size": 4428620,
+   "sha256": "9cd2d373b8db56eeb7270e731bc9bf5c9f29a1f8ee86050fd5b99b876b57a517"
   },
   "fig-einsatz.txt": {
    "size": 3091376,
@@ -187,6 +191,10 @@
    "size": 892680,
    "sha256": "bfc0eca42e4a3ff704314e0d7173f16c044e4e3fea1626c46b897dffc05f27ff"
   },
+  "nc-falke.txt": {
+   "size": 1687272,
+   "sha256": "bedb0078ef503ffd9944dbc9da6e9cf9cc6b38fed49f1fe42c755f2c8003fba0"
+  },
   "nc-fiat.txt": {
    "size": 993412,
    "sha256": "1d639ea131483c7770f748dfd5e17952da943bbfc7050583c3fa8a035223ad82"
@@ -238,6 +246,10 @@
   "npc-daniel.txt": {
    "size": 865144,
    "sha256": "ca687e72ffbd9817f7008abb8749ca17d7b12a0867b18724a2e2893e4e1727a0"
+  },
+  "npc-dirkes.txt": {
+   "size": 1779000,
+   "sha256": "7ea0e0dd7d6177e8e0eeb2c6b8b7e6e4a75ceb954fa06a238a4b6f17596c7446"
   },
   "npc-einsatz.txt": {
    "size": 890440,
@@ -415,9 +427,17 @@
    "size": 2280296,
    "sha256": "5038c44f11b566fab05ab2338cc600886d6c2f41b1be57dca164243fcd941c36"
   },
+  "p221-stimmen.txt": {
+   "size": 1996064,
+   "sha256": "c768d7dc296da65c5a260746e39cb290d8b7e5fbe5c6f3665ed814423c97fb7a"
+  },
   "p225-gas.txt": {
    "size": 221748,
    "sha256": "5cca1c3e74856e336543766c4bcfdbcf489c346c7479f2ef93a84d3800307523"
+  },
+  "p229-real.txt": {
+   "size": 10886,
+   "sha256": "fc260a71891f048a7769f004bb54062ac1a3319ab9291c50c17226e607708ec2"
   },
   "parkhaus.txt": {
    "size": 1777640,
