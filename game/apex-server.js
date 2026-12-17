@@ -52,17 +52,15 @@ function onMessage(p, txt) {
     const h = players.get(TRF.host); if (!h) return;
     const k = m.k | 0; if (k < 0 || k >= 80) return;
     send(h, { t: 'trhit', k, vx: num(m.vx, 60), vz: num(m.vz, 60) });
-  } else if (m.t === 'ride' && p.name) {   // Mitfahren: Fahrer + bis zu 3 Mitfahrer (p224: Sportwagen 1, grosse Autos 3)
+  } else if (m.t === 'ride' && p.name) {   // Mitfahren: Fahrer + 2 Mitfahrer pro Auto
     const id = +m.id || 0;
     if (!id) { p.rideId = 0; p.seat = 0; if (p.s && p.s.f === 3) p.s.f = 1; return; }
     const d = players.get(id);
     if (!d || d === p || !d.name || !d.s || d.s.f !== 0) { send(p, { t: 'ride', ok: false, why: 'Der Fahrer sitzt nicht im Auto' }); return; }
     if (p.s && Math.hypot(p.s.x - d.s.x, p.s.z - d.s.z) > 8) { send(p, { t: 'ride', ok: false, why: 'Zu weit weg' }); return; }
     const used = [...players.values()].filter(q => q.rideId === id).map(q => q.seat);
-    // p224: der Mitfahrer schickt die Zahl der freien Plaetze des Autos (max, 0..3); alte Spiele ohne max: 2 wie bisher
-    const bike = d.s.car === 'bike', mx = m.max === undefined ? 2 : Math.max(0, Math.min(3, Math.floor(+m.max) || 0));
-    const seat = (bike ? [1] : [1, 2, 3].slice(0, mx)).find(k => !used.includes(k));
-    if (!seat) { send(p, { t: 'ride', ok: false, why: bike ? 'Auf dem Motorrad ist nur ein Platz hinten' : mx < 1 ? 'Hier ist kein Platz frei' : 'Das Auto ist voll (' + (mx + 1) + ' Plätze)' }); return; }
+    const bike = d.s.car === 'bike', seat = (bike ? [1] : [1, 2]).find(k => !used.includes(k));
+    if (!seat) { send(p, { t: 'ride', ok: false, why: bike ? 'Auf dem Motorrad ist nur ein Platz hinten' : 'Das Auto ist voll (3 Plätze)' }); return; }
     p.rideId = id; p.seat = seat; p.rideBad = 0; if (p.s) Object.assign(p.s, { f: 3, ride: id, seat });
     send(p, { t: 'ride', ok: true, id, seat, name: d.name }); send(d, { t: 'rider', id: p.id, name: p.name, seat });
     log(p.name + ' fährt bei ' + d.name + ' mit');

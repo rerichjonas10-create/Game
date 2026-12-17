@@ -1,0 +1,161 @@
+// p233 Gebaeude und Strassen mit echter Oberflaeche (v1.0.123). Jonas' Grafikauftrag 17.12. (Referenzbild, Prioritaet 2+3).
+//  - Fassaden: 4x schaerfere Texturen (1024 statt 256), Materialstruktur je Stil (Ziegel mit Fugen, Putz, Betonplatten, Glas-Raster),
+//    Schmutzfahnen unter Fenstern, Fensterbaenke; Normal- und Rauheitskarte (Fenster liegen tiefer, Rahmen stehen vor, Glas glaenzt, Wand matt).
+//  - Asphalt: Normalkarte aus der Asphalttextur (Koernung, Risse, Flicken fuehlbar im Streiflicht).
+//  - Gehwege: PBR-Material mit Plattenfugen als Relief (nass weiter ueber p195).
+//  - Dachaufbauten (Klimageraete, Wassertanks, Antennen) auf allen groesseren Haeusern, Werbetafeln auf hohen Haeusern (nachts beleuchtet).
+// Alles nur mit Effekte hoch (p195Hi), sonst unveraendert. Debug: __apexDebug.P233 (err, done, n).
+const P233 = { err: null, done: false, n: { fac: 0, roofs: 0, ads: 0 }, ads: null };
+function p233Cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; }
+function p233Rgb(hex) { const c = new THREE.Color(hex); return [c.r * 255, c.g * 255, c.b * 255]; }
+function p233Normal(hc, S, k) {   // Hoehenbild (Canvas, Grau) -> Normalkarte
+  const d = hc.getContext('2d').getImageData(0, 0, S, S).data, o = p233Cv(S), og = o.getContext('2d'), od = og.createImageData(S, S), D = od.data;
+  const H = (x, y) => d[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = (H(x + 1, y - 1) + 2 * H(x + 1, y) + H(x + 1, y + 1) - H(x - 1, y - 1) - 2 * H(x - 1, y) - H(x - 1, y + 1)) * k;
+    const dy = (H(x - 1, y + 1) + 2 * H(x, y + 1) + H(x + 1, y + 1) - H(x - 1, y - 1) - 2 * H(x, y - 1) - H(x + 1, y - 1)) * k;
+    const l = Math.hypot(dx, dy, 1), i = (y * S + x) * 4;
+    D[i] = (-dx / l * 0.5 + 0.5) * 255; D[i + 1] = (dy / l * 0.5 + 0.5) * 255; D[i + 2] = (1 / l * 0.5 + 0.5) * 255; D[i + 3] = 255;
+  }
+  og.putImageData(od, 0, 0); return o;
+}
+function p233Tex(c, srgbEnc, like) {
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = srgbEnc ? THREE.sRGBEncoding : THREE.LinearEncoding;
+  t.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  if (like) { t.repeat.copy(like.repeat); t.offset.copy(like.offset); }
+  return t;
+}
+function p233Facade(m, st, seed) {   // Fassade neu in 1024 aufbauen (gleiche Fensterlage -> Nachtfenster/Spiegelmaske passen weiter)
+  const src = m.map && m.map.image; if (!src || src.width !== 256) return false;
+  const S = 1024, F = S / 256, sd = src.getContext('2d').getImageData(0, 0, 256, 256).data;
+  const wall = p233Rgb(st.wall), frame = p233Rgb(st.frame);
+  const cls = new Uint8Array(256 * 256);   // 0 Wand, 1 Rahmen, 2 Glas
+  const dist = (i, c) => Math.abs(sd[i] - c[0]) + Math.abs(sd[i + 1] - c[1]) + Math.abs(sd[i + 2] - c[2]);
+  for (let i = 0; i < 65536; i++) { const dw = dist(i * 4, wall), df = dist(i * 4, frame); cls[i] = dw < 60 && dw <= df ? 0 : df < 40 ? 1 : 2; }
+  if (st.band) { const b = p233Rgb(st.band); for (let i = 0; i < 65536; i++) if (cls[i] === 2 && dist(i * 4, b) < 50) cls[i] = 0; }
+  const c = p233Cv(S), g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(src, 0, 0, S, S);
+  const r = rng(seed), hc = p233Cv(S), hg = hc.getContext('2d'), rc = p233Cv(S), rg = rc.getContext('2d');
+  // Hoehe/Rauheit aus den Klassen
+  const hid = hg.createImageData(S, S), rid = rg.createImageData(S, S), wr = Math.round(Math.min(1, st.rough + 0.15) * 255);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = cls[(y >> 2) * 256 + (x >> 2)], i = (y * S + x) * 4;
+    hid.data[i] = hid.data[i + 1] = hid.data[i + 2] = k === 0 ? 150 : 105; hid.data[i + 3] = 255;
+    rid.data[i] = 255; rid.data[i + 1] = k === 0 ? wr : k === 1 ? 120 : 18; rid.data[i + 2] = 255; rid.data[i + 3] = 255; }
+  hg.putImageData(hid, 0, 0); rg.putImageData(rid, 0, 0);
+  // Wand-Struktur nur auf Wandflaechen: Maske = Wand
+  const mc = p233Cv(S), mg = mc.getContext('2d'), mid = mg.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) { const x = i % S, y = (i / S) | 0, w = cls[(y >> 2) * 256 + (x >> 2)] === 0; mid.data[i * 4 + 3] = w ? 255 : 0; }
+  mg.putImageData(mid, 0, 0);
+  const layer = (draw) => { const l = p233Cv(S), lg = l.getContext('2d'); draw(lg); lg.globalCompositeOperation = 'destination-in'; lg.drawImage(mc, 0, 0); return l; };
+  const name = st.name;
+  const tex = layer((lg) => {
+    if (name === 'ziegel' || name === 'kontor') {   // Ziegel mit Moertelfugen
+      const bh = 10, bw = 24; for (let y = 0; y < S; y += bh) { const off = ((y / bh) & 1) * bw / 2;
+        for (let x = -bw; x < S + bw; x += bw) { const v = (r() - 0.5) * 0.16; lg.fillStyle = v > 0 ? 'rgba(255,240,220,' + v + ')' : 'rgba(40,20,10,' + (-v) + ')'; lg.fillRect(x + off + 1, y + 1, bw - 2, bh - 2); } }
+      lg.fillStyle = 'rgba(205,195,180,0.35)'; for (let y = 0; y < S; y += bh) lg.fillRect(0, y, S, 1.6);
+      for (let y = 0; y < S; y += bh) { const off = ((y / bh) & 1) * bw / 2; for (let x = 0; x < S; x += bw) lg.fillRect(x + off, y, 1.6, bh); }
+    } else if (name === 'modern' || name === 'buero' || name === 'beton' || name === 'glas') {   // Betonplatten / Paneele mit Fugen
+      lg.fillStyle = 'rgba(0,0,0,0.16)'; for (let y = 0; y < S; y += S / 8) lg.fillRect(0, y, S, 2); for (let x = 0; x < S; x += S / 8) lg.fillRect(x, 0, 2, S);
+      for (let i = 0; i < 900; i++) { lg.fillStyle = 'rgba(' + (r() < 0.5 ? '0,0,0' : '255,255,255') + ',' + (r() * 0.06) + ')'; lg.fillRect(r() * S, r() * S, 3 + r() * 10, 3 + r() * 10); }
+    } else {   // Putz: feines Korn + Flecken
+      for (let i = 0; i < 26000; i++) { lg.fillStyle = 'rgba(' + (r() < 0.5 ? '0,0,0' : '255,255,255') + ',' + (r() * 0.07) + ')'; lg.fillRect(r() * S, r() * S, 1.5, 1.5); }
+      for (let i = 0; i < 40; i++) { const x = r() * S, y = r() * S, rr = 20 + r() * 60, gr = lg.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, 'rgba(60,50,40,0.08)'); gr.addColorStop(1, 'rgba(60,50,40,0)'); lg.fillStyle = gr; lg.fillRect(x - rr, y - rr, rr * 2, rr * 2); }
+    }
+    // Schmutzfahnen unter den Fenstern (Regenwasser)
+    const cw = S / 4, rh = S / 4;
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const wx = x * cw + cw * st.mx, wy = y * rh + rh * st.my, ww = cw * (1 - 2 * st.mx), wh = rh * (1 - 2 * st.my);
+      const gr = lg.createLinearGradient(0, wy + wh, 0, wy + wh + rh * 0.55); gr.addColorStop(0, 'rgba(25,22,18,' + (0.1 + r() * 0.12) + ')'); gr.addColorStop(1, 'rgba(25,22,18,0)');
+      lg.fillStyle = gr; lg.fillRect(wx + ww * 0.1, wy + wh, ww * 0.8, rh * 0.55); }
+  });
+  g.drawImage(tex, 0, 0);
+  // Fensterbaenke (hell, stehen vor) + Fenster-Innenleben (Glas tiefer, Licht-Verlauf)
+  { const cw = S / 4, rh = S / 4;
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const wx = x * cw + cw * st.mx, wy = y * rh + rh * st.my, ww = cw * (1 - 2 * st.mx), wh = rh * (1 - 2 * st.my);
+      if (!st.tall) { g.fillStyle = 'rgba(225,220,210,0.85)'; g.fillRect(wx - 8, wy + wh + 10, ww + 16, 7); hg.fillStyle = '#e6e6e6'; hg.fillRect(wx - 8, wy + wh + 10, ww + 16, 7); }
+      const gr = g.createLinearGradient(wx, wy, wx, wy + wh); gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(0.45, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.18)');
+      g.fillStyle = gr; g.fillRect(wx, wy, ww, wh);
+      g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(wx, wy, ww, 5); g.fillRect(wx, wy, 4, wh);   // Laibungsschatten oben/links
+    } }
+  // Relief der Wandstruktur in die Hoehe uebernehmen
+  hg.globalAlpha = 0.6; hg.drawImage(tex, 0, 0); hg.globalAlpha = 1;
+  const hb = p233Cv(S), hbg = hb.getContext('2d'); hbg.filter = 'blur(2.5px)'; hbg.drawImage(hc, 0, 0);   // weiche Kanten statt Glitzern
+  const nm = p233Normal(hb, S, 2.2);
+  const old = m.map;
+  m.map = p233Tex(c, true, old); m.map.winTex = old.winTex; m.map.litTex = old.litTex; m.normalMap = p233Tex(nm, false, old); m.normalScale = new THREE.Vector2(0.6, -0.6);
+  m.roughnessMap = p233Tex(rc, false, old); m.roughness = 1; m.metalnessMap = null;
+  m.needsUpdate = true; return true;
+}
+function p233AsphNormal(m, k, sc) {   // Normalkarte aus Farbtextur (Asphalt)
+  const src = m.map && m.map.image; if (!src || !src.getContext || m.normalMap) return false;
+  const S = src.width, hc = p233Cv(S), hg = hc.getContext('2d'); hg.filter = 'grayscale(1) blur(1.5px)'; hg.drawImage(src, 0, 0);
+  m.normalMap = p233Tex(p233Normal(hc, S, k), false, m.map); m.normalScale = new THREE.Vector2(sc, -sc); m.needsUpdate = true; return true;
+}
+function p233Walk(e) {   // Gehweg: Lambert -> PBR mit Plattenfugen-Relief
+  const old = e.m, src = old.map && old.map.image; if (!src || !src.getContext || old.isMeshStandardMaterial) return;
+  const S = src.width, hc = p233Cv(S), hg = hc.getContext('2d'); hg.filter = 'grayscale(1) contrast(1.6)'; hg.drawImage(src, 0, 0);
+  const m = new THREE.MeshStandardMaterial({ map: old.map, color: old.color.clone(), roughness: 0.88, metalness: 0, normalMap: p233Tex(p233Normal(hc, S, 3.0), false, old.map), normalScale: new THREE.Vector2(0.8, -0.8) });
+  let n = 0; city.group.traverse(o => { if (o.isMesh && o.material === old) { o.material = m; n++; } });
+  if (n) { e.m = m; e.c = m.color.clone(); e.r = m.roughness; }
+}
+function p233Roofs() {   // Dachaufbauten (3 Instanz-Zeichnungen fuer die ganze Stadt)
+  const R = rng(233), bs = city.boxes.filter(b => b.b && b.h >= 8 && (b.fr ? b.fr[4] >= 9 && b.fr[5] >= 9 : b.x1 - b.x0 >= 9 && b.z1 - b.z0 >= 9));
+  const ac = [], tank = [], ant = [], ads = [];
+  for (const b of bs) {
+    let cx, cz, c = 1, s = 0, hw, hd;
+    if (b.fr) { [cx, cz, c, s, hw, hd] = b.fr; hw /= 2; hd /= 2; } else { cx = (b.x0 + b.x1) / 2; cz = (b.z0 + b.z1) / 2; hw = (b.x1 - b.x0) / 2; hd = (b.z1 - b.z0) / 2; }
+    const at = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
+    const y = b.h, n = 2 + Math.floor(R() * 3);
+    for (let i = 0; i < n; i++) { const [x, z] = at((R() * 2 - 1) * (hw - 1.6), (R() * 2 - 1) * (hd - 1.6)); ac.push([x, y, z, R() * 6.28]); }
+    if (R() < 0.3) { const [x, z] = at((R() * 2 - 1) * (hw - 2.2), (R() * 2 - 1) * (hd - 2.2)); tank.push([x, y, z]); }
+    if (R() < 0.35) { const [x, z] = at((R() * 2 - 1) * (hw - 1), (R() * 2 - 1) * (hd - 1)); ant.push([x, y, z, 3 + R() * 5]); }
+    if (b.h >= 22 && ads.length < 14 && R() < 0.4) ads.push({ cx, cz, c, s, hw, hd, y });
+  }
+  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), SC = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  const inst = (geo, mat, list, f) => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((p, i) => { f(p); im.setMatrixAt(i, M4.compose(V, Q, SC)); }); im.castShadow = true; im.receiveShadow = true; im.name = 'p233Roof'; city.group.add(im); };
+  const metal = new THREE.MeshStandardMaterial({ color: srgb('#9a9c9e'), roughness: 0.45, metalness: 0.6 });
+  const acG = new THREE.BoxGeometry(1.4, 1.0, 1.0); acG.translate(0, 0.5, 0);
+  inst(acG, metal, ac, (p) => { V.set(p[0], p[1], p[2]); Q.setFromAxisAngle(UP, p[3]); SC.set(1, 1, 1); });
+  const tG = new THREE.CylinderGeometry(1.1, 1.1, 2.4, 14); tG.translate(0, 3.0, 0);
+  const legG = new THREE.CylinderGeometry(0.08, 0.08, 1.8, 5); legG.translate(0, 0.9, 0);
+  const tMat = new THREE.MeshStandardMaterial({ color: srgb('#7a6650'), roughness: 0.85, metalness: 0.05 });
+  inst(tG, tMat, tank, (p) => { V.set(p[0], p[1], p[2]); Q.identity(); SC.set(1, 1, 1); });
+  const legs = []; tank.forEach(p => { for (const [dx, dz] of [[0.8, 0.8], [-0.8, 0.8], [0.8, -0.8], [-0.8, -0.8]]) legs.push([p[0] + dx, p[1], p[2] + dz]); });
+  inst(legG, metal, legs, (p) => { V.set(p[0], p[1], p[2]); Q.identity(); SC.set(1, 1, 1); });
+  const aG = new THREE.CylinderGeometry(0.05, 0.09, 1, 5); aG.translate(0, 0.5, 0);
+  inst(aG, metal, ant, (p) => { V.set(p[0], p[1], p[2]); Q.identity(); SC.set(1, p[3], 1); });
+  P233.n.roofs = ac.length + tank.length + ant.length;
+  // Werbetafeln (eigene Namen, keine echten Marken), nachts beleuchtet
+  const NAMES = [['APEX HORIZON', '#0d1b2e', '#e8c766'], ['MERIDIA', '#2b0f3a', '#ff7ad9'], ['NACHTFALTER', '#120a24', '#b98cff'], ['KOLJA MUSIK', '#1a1a1a', '#ffd23f'],
+    ['FALKE RS', '#f2f2f2', '#1a1a1a'], ['MERIDIA BANK', '#0f2f4a', '#ffffff'], ['GRAUMOOR TOURS', '#1f3a2a', '#d8f0c8'], ['PIZZA MARE', '#8b1f1f', '#ffe9b0']];
+  const grp = new THREE.Group(); grp.name = 'p233Ads'; const mats = [];
+  ads.forEach((a, i) => {
+    const [txt, bg, fg] = NAMES[i % NAMES.length], cv = p233Cv(512, 128), g = cv.getContext('2d');
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 128); g.strokeStyle = fg; g.lineWidth = 6; g.strokeRect(8, 8, 496, 112);
+    g.fillStyle = fg; g.font = '800 58px Bahnschrift, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 256, 66, 470);
+    const t = p233Tex(cv, true); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const m = new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(0.8, 0.8, 0.8), side: THREE.DoubleSide }); mats.push(m);
+    const W = Math.min(16, a.hw * 2 - 2), H = W / 4, pl = new THREE.Mesh(new THREE.PlaneGeometry(W, H), m);
+    const lz = a.hd - 0.6; pl.position.set(a.cx + lz * a.s, a.y + 1.2 + H / 2, a.cz + lz * a.c); pl.rotation.y = Math.atan2(a.s, a.c);
+    grp.add(pl);
+    const fr = new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, 0.25, 0.3), metal); fr.position.copy(pl.position); fr.position.y = a.y + 1.1; fr.rotation.y = pl.rotation.y; grp.add(fr);
+  });
+  city.group.add(grp); P233.ads = mats; P233.n.ads = ads.length;
+}
+function p233Run() {
+  P233.done = true;
+  if (!p195Hi()) return;
+  const facs = city.group.children.filter(o => o.isMesh && o.material && o.material.userData && o.material.userData.litWin && o.material.map);
+  if (facs.length === FACADES.length) facs.forEach((o, k) => { try { if (p233Facade(o.material, FACADES[k], 500 + k)) P233.n.fac++; } catch (e) { P233.err = 'fac ' + e; } });
+  for (const e of (window.__p195wet || [])) { try {
+    if (e.kind === 'asph' && e.m.map) p233AsphNormal(e.m, 0.9, 0.28);
+    if (e.kind === 'walk') p233Walk(e);
+  } catch (err) { P233.err = 'mat ' + err; } }
+  try { p233Roofs(); } catch (e) { P233.err = 'roof ' + e; }
+}
+const p233RenderOrig = p200Render;
+p200Render = function () {
+  if (window.__apexDebug && window.__apexDebug.P233 !== P233) window.__apexDebug.P233 = P233;
+  if (!P233.done && mapId === 'city' && typeof city !== 'undefined' && city && city.group && city.boxes) { try { p233Run(); } catch (e) { P233.err = String(e); } }
+  if (P233.ads && typeof DN !== 'undefined' && DN.init) { const k = 0.75 + 1.1 * Math.min(1, DN.night * 1.4); if (P233.adK !== k) { P233.adK = k; P233.ads.forEach(m => m.color.setScalar(k)); } }
+  return p233RenderOrig();
+};

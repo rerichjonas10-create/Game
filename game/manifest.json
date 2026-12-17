@@ -1,15 +1,15 @@
 {
  "game": "apex-horizon",
- "version": "1.0.122",
- "built": "2026-12-17T09:29:13Z",
+ "version": "1.0.125",
+ "built": "2026-12-17T09:50:51Z",
  "files": {
   "apex-horizon.html": {
-   "size": 16757909,
-   "sha256": "751d8ca52923c6d44f22203a8b25002fcae8b642aa29dcab44dd9e8bc3a3d4b2"
+   "size": 16760552,
+   "sha256": "19fe1df2d3b7d9933f2bd72644e325f4e3b0ec80af0faf8063d012d60ef467c4"
   },
   "apex-server.js": {
-   "size": 25936,
-   "sha256": "65b0da440eee27bb2ff975f800238e6f3565dd9349d9b1aa8ee8bc285d88e27a"
+   "size": 25619,
+   "sha256": "4a89d75ad1c80e03f2a0865c5da5b4ec843f31bc5b83a362a3be088c90a0d5fd"
   },
   "auktion.txt": {
    "size": 836420,
@@ -439,9 +439,17 @@
    "size": 10886,
    "sha256": "fc260a71891f048a7769f004bb54062ac1a3319ab9291c50c17226e607708ec2"
   },
+  "p231-geraete.txt": {
+   "size": 264073,
+   "sha256": "24b8d3ae6142c78d3830e3f763f81a63436781f42869df91557c82fdbd1a89b0"
+  },
   "p232-weather.txt": {
    "size": 9887,
    "sha256": "df6655520d530dc84b1dae0c797ebde94d4925125408ae9659c6cc9187f85deb"
+  },
+  "p233-city.txt": {
+   "size": 14834,
+   "sha256": "6817b20e5b39943214a04bafd4eec719bb9a6312895f2bdb2848d726d8bf565a"
   },
   "parkhaus.txt": {
    "size": 1777640,

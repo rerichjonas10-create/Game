@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.122 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.125 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -22395,7 +22395,7 @@ const P221 = {
 P221.CH = [
   { id: 'k1', name: 'Neu in Meridia', at: 'WERK', reward: 800, desc: 'Lern Mara kennen und zeig ihr bei einer Probefahrt zum Hafen, wie du fährst.',
     steps: [
-      { type: 'talk', npc: 'mara', lines: [['mara', 'Da bist du ja. Willkommen in Meridia.'], ['mara', 'Ich bin Mara. Die Halle hier gehört mir. Noch.'], ['du', 'Noch?'], ['mara', 'Lange Geschichte. Erst will ich sehen, wie du fährst. Einmal zum Hafen und zurück.']] },
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Da bist du ja. Willkommen in Israel.'], ['mara', 'Ich bin Mara. Die Halle hier gehört mir. Noch.'], ['du', 'Noch?'], ['mara', 'Lange Geschichte. Erst will ich sehen, wie du fährst. Einmal zum Hafen und zurück.']] },
       { type: 'go', at: 'HAFEN', veh: 'car', road: true, txt: 'Probefahrt: Fahr zum Hafen', cp: true, say: [['mara', 'Ich höre über Funk mit. Bring mir den Wagen heil zurück.']] },
       { type: 'go', at: 'WERK', veh: 'car', road: true, txt: 'Fahr zurück zur Werkhalle', cp: true, say: [['mara', 'Siehst du die grauen Laster am Kai? Rahn Logistik. Merk dir den Namen.']] },
       { type: 'talk', npc: 'mara', lines: [['mara', 'Sauber gefahren.'], ['mara', 'Viktor Rahn will meine Halle. Erst mit Geld, jetzt mit Druck.'], ['mara', 'Komm wieder, wenn du Zeit hast. Ich hätte da eine Abholung am Hafen.']] }
@@ -22411,16 +22411,16 @@ P221.CH = [
     ] },
   { id: 'k3', name: 'Spur ins Moor', at: 'HAFEN', reward: 2000, desc: 'Folge dem grauen Laster unauffällig bis zu seinem Ziel und sichere dort Proben.',
     steps: [
-      { type: 'talk', lines: [['funke', 'Da ist er. Grauer Laster mit Plane.'], ['funke', 'Bleib dran, aber nicht zu dicht. Wenn er dich bemerkt, war alles umsonst.']] },
-      { type: 'tail', from: 'HAFEN', to: 'MOOR', veh: 'car', txt: 'Folge dem Laster', cp: true, mid: [['funke', 'Er nimmt die Landstraße nach Süden. Da draußen liegt nur das Graumoor.']] },
+      { type: 'talk', lines: [['funke', 'Da ist er. Grauer Laster mit Plane.'], ['funke', 'Bleib dran, aber nicht zu dicht. Wenn er dich bemerkt, werden wir in den Hals gefickt.']] },
+      { type: 'tail', from: 'HAFEN', to: 'MOOR', veh: 'car', txt: 'Folge dem Laster', cp: true, mid: [['funke', 'Er nimmt die Landstraße zum Puff. Da draußen liegt nur das Graumoor.']] },
       { type: 'use', pts: 'PROBE', label: 'PROBE NEHMEN', txt: 'Nimm Proben an den Fässern im Moor', cp: true, say: [['funke', 'Er hat abgeladen und ist weg. Schau dir an, was er dagelassen hat.']], fx: 'probe' },
       { type: 'talk', lines: [['du', 'Drei Fässer, alle undicht. Das Wasser schillert.'], ['mara', 'Das reicht für eine Anzeige. Komm zurück. Ich kenne jemanden bei der Polizei, dem ich traue.']] }
     ] },
   { id: 'k4', name: 'Gegenwind', at: 'WERK', reward: 5000, fin: true, desc: 'Bring Fotos und Proben zu Kommissarin Castell, bevor Rahn dich aus dem Verkehr zieht.',
     steps: [
-      { type: 'talk', npc: 'mara', lines: [['mara', 'Rahn weiß Bescheid. Er hat dich als Autodieb gemeldet.'], ['castell', 'Castell hier. Ich kann die Fahndung erst stoppen, wenn die Proben auf meinem Tisch liegen.'], ['castell', 'Kommen Sie zum Revier. Und bitte in einem Stück.']] },
+      { type: 'talk', npc: 'mara', lines: [['mara', 'Rahn weiß Bescheid. Er hat dich als Autodieb gemeldet.'], ['castell', 'Ich kann die Fahndung erst stoppen, wenn die Probe auf meinem Tisch liegt. Verstanden?'], ['castell', 'Kommen Sie zum Revier. Und bitte in einem Stück, verstanden? Oder ich sorge dafür, dass Sie in zwei Stücken wieder gehen.']] },
       { type: 'go', at: 'WACHE', road: true, heat: 3.2, keepHeat: true, clear: true, txt: 'Bring die Beweise zum Polizeirevier', cp: true, say: [['funke', 'Alle Streifen suchen dich. Nimm Nebenstraßen.']] },
-      { type: 'talk', npc: 'castell', lines: [['castell', 'Fotos, Proben, die Fahrtroute. Das genügt.'], ['castell', 'Herr Rahn bekommt heute noch Besuch.'], ['mara', 'Die Halle bleibt. Und du hast hier einen Platz, wenn du willst.'], ['funke', 'Willkommen in Meridia. Diesmal richtig.']] }
+      { type: 'talk', npc: 'castell', lines: [['castell', 'Fotos, Proben, die Fahrtroute. Das genügt. Verstanden?'], ['castell', 'Herr Rahn bekommt heute noch Besuch.'], ['mara', 'Die Halle bleibt. Und du hast hier einen Platz, wenn du willst.'], ['funke', 'Willkommen in NRW. Diesmal richtig.']] }
     ] }
 ];
 function p221Save() { const d = SAVE.data; if (!d.p221 || typeof d.p221 !== 'object') d.p221 = { done: 0, intro: 0, n: {} }; if (!d.p221.n) d.p221.n = {}; return d.p221; }
@@ -22627,7 +22627,7 @@ function p221Tick(dt) {
   p221SubTick(run ? dt : 0); p221NpcTick(dt); p221Beacons();
   const S0 = p221Save();
   if (!P221.cur) {   // Einstieg: einmaliger Anruf von Mara
-    if (!S0.intro && S0.done === 0 && run && !msnBusy()) { P221.introT += dt; if (P221.introT > 5) { S0.intro = 1; writeSave(); p221Ui(); p221Say([['mara', 'Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Meridia gezogen.'], ['mara', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.']]); const p = P221.PL.WERK; setWaypoint(p[0], p[1]); } }
+    if (!S0.intro && S0.done === 0 && run && !msnBusy()) { P221.introT += dt; if (P221.introT > 5) { S0.intro = 1; writeSave(); p221Ui(); p221Say([['mara', 'Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Israel gezogen?'], ['mara', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.']]); const p = P221.PL.WERK; setWaypoint(p[0], p[1]); } }
     return;
   }
   if (mapId !== 'city') { p221Stop(''); return; }
@@ -23425,7 +23425,7 @@ try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apex
 // und richtet sich nach der Laenge der Aufnahme. "Weiter" (Enter/Tippen) und Pause halten die Aufnahme an; das Autoradio wird beim Sprechen leiser.
 const P221V_HAVE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33];
 const P221V = { on: true, err: '', VOL: 0.9, nr: new Map(), have: new Set(P221V_HAVE), pack: null, load: 0, url: {}, el: null, g: null, cur: null, curNr: 0, held: false, wait: null, waitT: 0, duck: null, n: 0,
-  INTRO: ['Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Meridia gezogen.', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.'] };
+  INTRO: ['Hey, hier ist Mara von der Werkhalle. Du bist also wirklich nach Israel gezogen?', 'Komm vorbei, wenn du Arbeit suchst. Folge dem goldenen Strahl.'] };
 function p221vIndex() {   // Satz -> Nummer (gleiche Zaehlung wie die Liste)
   const M = P221V.nr; if (M.size) return M; let n = 0;
   for (const t of P221V.INTRO) M.set(t, ++n);
@@ -23482,6 +23482,8 @@ try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apex
 try { const x = new XMLHttpRequest(); x.open('GET', 'p229-real.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p229') === 0) eval(x.responseText); } catch (e) { console.error('p229', e); }
 // p232 Wetter/Tageszeiten (Schnee, Abendrot, Stadtnacht, Tropfen auf der Kamera): Code in p232-weather.txt
 try { const x = new XMLHttpRequest(); x.open('GET', 'p232-weather.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p232') === 0) eval(x.responseText); } catch (e) { console.error('p232', e); }
+// p233 Gebaeude/Strassen (Fassaden 1024 mit Relief, Asphalt/Gehweg-Relief, Dachaufbauten, Werbetafeln): Code in p233-city.txt
+try { const x = new XMLHttpRequest(); x.open('GET', 'p233-city.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p233') === 0) eval(x.responseText); } catch (e) { console.error('p233', e); }
 // p230 (v1.0.120): Jonas' Sportwagen "Weisser Falke RS" (Meshy-Modell, Marken/Schriftzuege/Kennzeichen entfernt) im Autohaus APEX MOTORS, wie die p183-Autos.
 { try {
   const k = 'falke', id = 'nc_' + k;
@@ -23497,6 +23499,25 @@ try { const x = new XMLHttpRequest(); x.open('GET', 'p232-weather.txt', false); 
     NC_SPOTS.push([k, 0, 10.6, 0]);   // vorne in der Mitte, zwischen Orange Thunder und Shadow Stallion
   }
 } catch (e) { console.error('p230', e); } }
+// ---- p231-bridge.js (v1.0.119) ----
+// Handy + Computer (p231): kleine Bruecke im Spiel-Code, der Rest liegt in p231-geraete.txt (wird nachgeladen, HTML ist fast voll).
+const P231B = { ui: () => false, lab: () => '', act: () => false, cam: () => {}, chat: () => {}, loaded: false, err: '' };
+{ const _r = isRunning; isRunning = function () { return _r() && !P231B.ui(); }; }
+{ const _l = nbLabel; nbLabel = function () { try { const a = P231B.lab(); if (a) return a; } catch (e) { P231B.err = String(e); } return _l(); }; }
+{ const _a = nbAction; nbAction = function () { try { if (P231B.act()) return true; } catch (e) { P231B.err = String(e); } return _a(); }; }
+{ const _v = vcCam; vcCam = function () { _v(); try { P231B.cam(); } catch (e) { P231B.err = String(e); } }; }
+{ const _c = mpChatLine; mpChatLine = function (n, m) { try { P231B.chat(n, m); } catch (e) {} return _c(n, m); }; }
+window.__p231 = { B: P231B, SAVE, MONEY, fmtEuro, invCount, renderPhone, toast, playClick, playCash, writeSave, setWaypoint, openBigMap, MSN, msnBusy, msnSave, msnPos,
+  SG, sgOffers, sgMake, sgBegin, sgMonZone, twFirmRows, vcOpen, vcDeskNear, VC, KEL, TW, HOUSES, FURNITURE, CITY, SEATS, CHAIR, sitDown, standUp, keys, foot, PAD, W, st, MP, mpSendChat,
+  P218, p218El, p218Load, p218Play, p218RadioSet, DN, p204Weather, WANTED, wantedStars, MM, ROUTE, ownHouse, towCar, DMG, P217, camera, scene, renderer,
+  get HOME() { return HOME; }, get onFoot() { return onFoot; }, get mapId() { return mapId; }, get audio() { return audio; }, get soundOn() { return soundOn; }, get curCar() { return curCar; },
+  running: () => isRunning(), snap: () => { snapCamera = true; } };
+(function p231Load() {
+  const run = (code) => { const s = document.createElement('script'); s.textContent = code; document.head.appendChild(s); if (!P231B.loaded) { try { (0, eval)(code); } catch (e) { P231B.err = 'eval: ' + e; } } };
+  const x = new XMLHttpRequest(); x.open('GET', 'p231-geraete.txt');
+  x.onload = () => { if ((x.status === 200 || x.status === 0) && x.responseText.length > 1000) run(x.responseText); else P231B.err = 'p231-geraete.txt ' + x.status; };
+  x.onerror = () => { P231B.err = 'p231-geraete.txt Netz'; }; x.send();
+})();
 updateCamera(0);
 drawGauge();
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); try { writeSave(true); } catch (_) {} try { toast('Grafik wird neu geladen ...'); } catch (_) {} setTimeout(() => location.reload(), 2500); }, false);
