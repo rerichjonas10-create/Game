@@ -1,0 +1,133 @@
+// p229 Fotorealistischer Look (v1.0.119). Jonas 17.12.: "mache das spiel realistischer, es soll mehr so aussehen wie auf den Fotos"
+// (Gegenlicht-Autobahn bei tiefer Sonne, Sumpf mit Dunst). Nur Qualitaetsmassstab, nichts nachgebaut.
+//  1. Dunst streut Sonnenlicht: in Richtung Sonne leuchtet die Ferne warm (Fog-Baustein aller Materialien, kostet fast nichts).
+//  2. Licht: weniger flaches Umgebungslicht, kraeftigere Sonne, Sonne steht tiefer (laengere Schatten, Gegenlicht).
+//  3. Nachbearbeitung (nur Effekte hoch): Sonnenstrahlen durch Palmen/Schilder/Haeuser (radiales Verwischen, 1/4 Aufloesung),
+//     Linsenreflexe, Film-Farben (Gruen weniger grell, Schatten kuehl, Lichter warm), feine Koernung, Farbsaum am Bildrand.
+// Abschalten zum Vergleich: __apexDebug.P229.off = true. Einzeln: .mie .light .rays .flare .film (0/1).
+const P229 = { off: false, mie: 1, light: 1, rays: 1, flare: 1, film: 1, sunLow: 0.8, err: null, vis: 0,
+  sunV: { x: 0, y: 0, z: 0 }, sunC: { x: 0, y: 0, z: 0 }, rM: null, rR: null, w: 0, h: 0, mats: null, sp: new THREE.Vector2(), _v: new THREE.Vector3(), _c: new THREE.Color() };
+(() => {   // 1. Vorwaertsstreuung im Dunst (vor dem ersten Uebersetzen der Shader)
+  const C = THREE.ShaderChunk;
+  if (C.fog_vertex.indexOf('fogDepth = - mvPosition.z;') < 0 || C.fog_fragment.indexOf('gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );') < 0) { P229.err = 'fog chunk'; return; }
+  C.fog_pars_vertex = C.fog_pars_vertex.replace('varying float fogDepth;', 'varying float fogDepth; varying vec3 vP229V;');
+  C.fog_vertex = C.fog_vertex.replace('fogDepth = - mvPosition.z;', 'fogDepth = - mvPosition.z; vP229V = mvPosition.xyz;');
+  C.fog_pars_fragment = C.fog_pars_fragment.replace('varying float fogDepth;', 'varying float fogDepth; varying vec3 vP229V; uniform vec3 p229Sun, p229SunC;');
+  C.fog_fragment = C.fog_fragment.replace('gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
+    'float p229m = max( dot( normalize( vP229V ), p229Sun ), 0.0 );\n\tvec3 p229F = fogColor + p229SunC * ( pow( p229m, 10.0 ) * 0.7 + pow( p229m, 3.0 ) * 0.16 );\n\tgl_FragColor.rgb = mix( gl_FragColor.rgb, p229F, fogFactor * ( 1.0 + 0.12 * pow( p229m, 6.0 ) ) );');
+  // Gemeinsame Werte (einfache Objekte statt Vector3 -> werden beim Kopieren der Uniforms nicht geklont, alle Materialien sehen dieselben)
+  for (const k of ['basic', 'lambert', 'phong', 'standard', 'physical', 'toon', 'matcap', 'points', 'sprite', 'dashed']) {
+    const L = THREE.ShaderLib[k]; if (!L || !L.uniforms || !L.uniforms.fogColor) continue;
+    L.uniforms.p229Sun = { value: P229.sunV }; L.uniforms.p229SunC = { value: P229.sunC };
+  }
+})();
+// Sonne tiefer + Licht mit mehr Kontrast (nach updateDayNight, nur wenn es neu gerechnet hat)
+const p229DnOrig = updateDayNight;
+updateDayNight = function (dt) {
+  const n0 = typeof DN !== 'undefined' ? DN.next : 0;
+  p229DnOrig(dt);
+  if (P229.off || !P229.light || mapId !== 'city' || !DN.init || DN.next === n0 || DN.c >= DN.DAY) return;
+  try {
+    const el = Math.asin(Math.max(-1, Math.min(1, SUN_DIR.y))), el2 = Math.max(0.05, el * P229.sunLow), hl = Math.hypot(SUN_DIR.x, SUN_DIR.z) || 1, ce = Math.cos(el2) / hl;
+    SUN_DIR.set(SUN_DIR.x * ce, Math.sin(el2), SUN_DIR.z * ce).normalize();
+    SUN_R.crossVectors(DN_UP, SUN_DIR).normalize(); SUN_U.crossVectors(SUN_DIR, SUN_R).normalize();
+    const wd = P190.wd, wk = P190.wk;
+    HEMI.intensity *= 1 - 0.22 * wd - 0.3 * wk;        // Schattenseiten dunkler (Gegenlicht wirkt wie echt)
+    HEMI.color.lerp(P229._c.set('#b9cde6'), 0.3 * wd);   // Himmelslicht kuehler
+    sun.intensity *= 1 + 0.14 * wd + 0.25 * wk;
+    sun.color.lerp(P229._c.set('#ffd29a'), 0.25 * wd);   // Sonnenlicht waermer
+  } catch (e) { P229.err = String(e); }
+};
+function p229Sun() {   // jedes Bild: Sonne in Kamera-Koordinaten fuer den Dunst + Sichtbarkeit fuer Strahlen
+  const on = !P229.off && P229.mie && mapId === 'city' && typeof DN !== 'undefined' && DN.init && DN.c < DN.DAY;
+  const day = on ? Math.max(0, Math.min(1, DN.light * 1.3)) * (1 - 0.8 * ((typeof P195 !== 'undefined' && P195.r) || 0)) : 0;
+  if (day <= 0.001) { P229.sunC.x = P229.sunC.y = P229.sunC.z = 0; P229.vis = 0; return; }
+  const v = P229._v.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);
+  P229.sunV.x = v.x; P229.sunV.y = v.y; P229.sunV.z = v.z;
+  const c = P229._c.copy(sun.color), k = day * (0.55 + 0.6 * (DN.dusk || 0));
+  P229.sunC.x = c.r * k; P229.sunC.y = c.g * k * 0.93; P229.sunC.z = c.b * k * 0.78;
+  // Sonne auf dem Bild (fuer Strahlen/Reflexe)
+  const d = camera.getWorldDirection(P229._v), f = d.dot(SUN_DIR);
+  P229.vis = day * Math.max(0, Math.min(1, (f - 0.15) / 0.35)) * Math.max(0, Math.min(1, SUN_DIR.y / 0.04)) * Math.max(0, Math.min(1, (0.5 - SUN_DIR.y) / 0.25));   // Strahlen nur bei tiefer Sonne
+  if (P229.vis > 0) { const p = P229._v.copy(SUN_DIR).multiplyScalar(1000).add(camera.position).project(camera); P229.sp.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5); }
+}
+function p229Init() {
+  const V = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  const mk = (f, u) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: V, fragmentShader: f, depthTest: false, depthWrite: false, toneMapped: false });
+  P229.mats = {
+    // Helle Himmelsstellen rund um die Sonne (Gebaeude/Baeume im Gegenlicht sind dunkel -> Luecken werden zu Strahlen)
+    mask: mk(`uniform sampler2D t; uniform vec2 sp; uniform float asp, th; varying vec2 vUv;
+void main(){ vec3 c = texture2D(t, vUv).rgb; float l = dot(c, vec3(0.3, 0.55, 0.15));
+  float d = length((vUv - sp) * vec2(asp, 1.0));
+  float m = smoothstep(th, 1.0, l) * (1.0 - smoothstep(0.03, 0.45, d)) * smoothstep(sp.y - 0.1, sp.y + 0.03, vUv.y);
+  gl_FragColor = vec4(c * m * m, 1.0); }`, { t: { value: null }, sp: { value: new THREE.Vector2() }, asp: { value: 1 }, th: { value: 0.72 } }),
+    rays: mk(`uniform sampler2D t; uniform vec2 sp; varying vec2 vUv;
+void main(){ vec2 dl = (vUv - sp) * (0.94 / 56.0); vec2 uv = vUv; float w = 1.0; vec3 s = vec3(0.0);
+  for (int i = 0; i < 56; i++) { uv -= dl; s += texture2D(t, uv).rgb * w; w *= 0.962; }
+  gl_FragColor = vec4(s / 20.0, 1.0); }`, { t: { value: null }, sp: { value: new THREE.Vector2() } })
+  };
+}
+function p229Comp(M) {   // eigener Zusammensetz-Shader: wie P190 + Strahlen, Reflexe, Film-Farben
+  if (M.comp.userData.p229) return;
+  const u = M.comp.uniforms;
+  Object.assign(u, { rr: { value: null }, rm: { value: null }, sp: { value: new THREE.Vector2() }, sc: { value: new THREE.Vector3() }, ry: { value: 0 }, fl: { value: 0 }, fm: { value: 0 }, tm: { value: 0 } });
+  M.comp.fragmentShader = `uniform sampler2D t, b1, b2, rr, rm; uniform float bs, sat, con, vig, asp, ry, fl, fm, tm; uniform vec2 sp; uniform vec3 sc; varying vec2 vUv;
+float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main(){
+  vec2 cq = vUv - 0.5; float e2 = dot(cq, cq);
+  vec3 c = texture2D(t, vUv).rgb;
+  if (fm > 0.0) { vec2 o = cq * e2 * 0.006 * fm; c.r = texture2D(t, vUv - o).r; c.b = texture2D(t, vUv + o).b; }   // Farbsaum am Rand (Objektiv)
+  c += (texture2D(b1, vUv).rgb * 0.6 + texture2D(b2, vUv).rgb * 0.9) * bs;
+  if (ry > 0.0) {
+    c += texture2D(rr, vUv).rgb * sc * ry;                                            // Sonnenstrahlen
+    if (fl > 0.0) { vec2 tc = vec2(1.0) - vUv, gv = (vec2(0.5) - tc) * 0.5; vec3 f = vec3(0.0);   // Linsenreflexe gegenueber der Sonne
+      for (int i = 0; i < 4; i++) { vec2 q = fract(tc + gv * float(i)); float w = pow(1.0 - min(1.0, length(vec2(0.5) - q) / 0.72), 6.0);
+        f += texture2D(rm, q).rgb * w * (i == 1 ? vec3(0.35, 0.95, 0.55) : i == 2 ? vec3(0.95, 0.6, 0.35) : vec3(0.6, 0.75, 1.0)); }
+      c += f * fl * 0.16; }
+  }
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, sat);
+  if (fm > 0.0) {                                                                    // Film-Farben
+    float gm = clamp((c.g - max(c.r, c.b)) * 5.0, 0.0, 1.0);                          // grelles Gruen -> Oliv
+    c = mix(c, vec3(l) * vec3(1.08, 1.04, 0.80) + (c - vec3(l)) * 0.4, gm * 0.75 * fm);
+    float lu = clamp(l, 0.0, 1.0);
+    c *= mix(vec3(1.0), mix(vec3(0.96, 1.0, 1.05), vec3(1.05, 1.0, 0.93), smoothstep(0.15, 0.85, lu)), fm);   // Schatten kuehl, Lichter warm
+    c = mix(c, c * 0.94 + 0.022, fm * 0.8);                                           // Schwarz minimal angehoben, Lichter weicher
+  }
+  c = clamp(c, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), con - 1.0);
+  vec2 q = cq * vec2(asp, 1.0); c *= 1.0 - vig * smoothstep(0.35, 1.0, length(q) * 1.15);
+  if (fm > 0.0) c += (h12(gl_FragCoord.xy + fract(tm) * 917.0) - 0.5) * 0.018 * fm;     // feine Koernung
+  gl_FragColor = vec4(c, 1.0); }`;
+  M.comp.needsUpdate = true; M.comp.userData.p229 = 1;
+}
+function p229Free() { for (const k of ['rM', 'rR']) if (P229[k]) { P229[k].dispose(); P229[k] = null; } P229.w = P229.h = 0; }
+const p229PassOrig = p190Pass;
+p190Pass = function (mat, target) {
+  try { if (P190.mats && mat === P190.mats.comp) p229Pre(P190.mats); } catch (e) { P229.err = String(e); P229.off = true; }
+  return p229PassOrig(mat, target);
+};
+function p229Pre(M) {
+  p229Comp(M);
+  const C = M.comp.uniforms, off = P229.off;
+  C.fm.value = off || !P229.film ? 0 : 1; C.tm.value = performance.now() / 1000;
+  C.ry.value = 0; C.fl.value = 0;
+  if (off || !P229.rays || P229.vis <= 0.01 || !P190.rt) return;
+  if (!P229.mats) p229Init();
+  const w = Math.max(1, P190.w >> 2), h = Math.max(1, P190.h >> 2);
+  if (!P229.rM || P229.w !== w || P229.h !== h) { p229Free(); P229.w = w; P229.h = h;
+    const o = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false };
+    P229.rM = new THREE.WebGLRenderTarget(w, h, o); P229.rR = new THREE.WebGLRenderTarget(w, h, o); }
+  const A = P229.mats; A.mask.uniforms.t.value = P190.rt.texture; A.mask.uniforms.sp.value.copy(P229.sp); A.mask.uniforms.asp.value = P190.w / P190.h;
+  A.mask.uniforms.th.value = 0.8 + 0.08 * (1 - (DN.dusk || 0));
+  p229PassOrig(A.mask, P229.rM);
+  A.rays.uniforms.t.value = P229.rM.texture; A.rays.uniforms.sp.value.copy(P229.sp); p229PassOrig(A.rays, P229.rR);
+  C.rr.value = P229.rR.texture; C.rm.value = P229.rM.texture; C.sp.value.copy(P229.sp);
+  const sc = P190.sky ? P190.sky.material.uniforms.uSunCol.value : sun.color; C.sc.value.set(sc.r, sc.g, sc.b);
+  C.ry.value = P229.vis * (0.3 + 0.25 * (DN.dusk || 0)); C.fl.value = P229.flare ? P229.vis : 0;
+}
+const p229RenderOrig = p200Render;
+p200Render = function () {
+  if (window.__apexDebug && window.__apexDebug.P229 !== P229) window.__apexDebug.P229 = P229;
+  try { p229Sun(); } catch (e) { P229.err = String(e); }
+  if (!P229.rM && !P190.rt) {} else if (!P190.rt && P229.rM) p229Free();
+  return p229RenderOrig();
+};

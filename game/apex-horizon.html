@@ -367,7 +367,7 @@ body.mpride #stick, body.mpride #jumpBtn, body.mpride #sprintBtn, body.mpride #a
 
 <div class="overlay" id="start">
   <div class="card">
-    <p class="sub">Version 1.0.118 · Web-Prototyp · HC-01 Hypercar</p>
+    <p class="sub">Version 1.0.119 · Web-Prototyp · HC-01 Hypercar</p>
     <h1>APEX <em>HORIZON</em></h1>
     <ul>
       <li><b>Lenkrad</b> links unten mit dem Finger drehen, es zentriert sich beim Loslassen.</li>
@@ -23478,6 +23478,8 @@ function p221vTick(dt) {
 { const _s = p221SubTick; p221SubTick = function (dt) { _s(dt); try { p221vTick(dt); } catch (e) { if (!P221V.err) P221V.err = String(e && e.stack || e).slice(0, 300); } }; }
 try { window.__apexDebug = window.__apexDebug || {}; Object.assign(window.__apexDebug, { P221V, p221vIndex }); } catch (e) {}
 
+// p229 Fotorealistischer Look: Code in p229-real.txt (synchron, damit die Shader-Bausteine vor dem ersten Bild geaendert sind)
+try { const x = new XMLHttpRequest(); x.open('GET', 'p229-real.txt', false); x.send(); if (x.responseText && x.responseText.indexOf('// p229') === 0) eval(x.responseText); } catch (e) { console.error('p229', e); }
 updateCamera(0);
 drawGauge();
 renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); try { writeSave(true); } catch (_) {} try { toast('Grafik wird neu geladen ...'); } catch (_) {} setTimeout(() => location.reload(), 2500); }, false);
